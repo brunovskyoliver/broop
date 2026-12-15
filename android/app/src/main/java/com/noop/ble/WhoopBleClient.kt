@@ -10615,22 +10615,12 @@ class WhoopBleClient(
                         " the write is what drops the link. Staying on live HR (not fully paired). Some straps" +
                         " have paired again after being put in pairing mode (tap until the LEDs flash blue)" +
                         " (#1635).")
-                    // #221: republish the pairing hint, which the Devices card's "Connected · not paired"
-                    // pill reads. It is otherwise written only where a refusal FRESHLY crosses the give-up,
-                    // and the latch that records the give-up outlives the process while the hint did not —
-                    // so every launch after the one that gave up showed a green "Active · Live" beside a
-                    // feature list naming Sleep, Strain and HRV, on a strap that has never banked a row.
-                    // Placed HERE, next to the line reporting the same fact, because Swift already does
-                    // exactly this (BLEManager.swift, the matching suppression branch): the gap was
-                    // one-sided, and this closes it rather than inventing a second placement.
-                    //
-                    // Assigned, not seeded. A first attempt kept any hint already published, on the
-                    // reasoning that a live observation beats a remembered one — but the only hint that can
-                    // be present here came from a PREVIOUS link, since refusals are detected on teardown
-                    // and this runs during setup. A stale hint about a condition that may no longer hold
-                    // is not the fresher fact; the state of the link in hand is. Swift assigns for the
-                    // same reason, and mirrored code diverging quietly is worse than either choice.
-                    _state.update { it.copy(pairingHint = BondRefusalGiveUp.helloSuppressedHint()) }
+                    // A completed unbonded offload contradicts the live-only hint, even after relaunch.
+                    val hint = suppressedHistoryHint(
+                        puffinExperiment.unbondedOffload && !unbondedOffloadPreviouslyRefused(g.device.address),
+                        NoopPrefs.hasUnbondedHistory(context, g.device.address),
+                    )
+                    _state.update { it.copy(pairingHint = hint) }
                     // The unbonded DIS attempt rides HERE, on the suppressed link, and nowhere else. This
                     // is the only 5/MG state known to be stable: the handshake is off, the watchdog is
                     // cancelled, and the link holds. During the reconnect loop it would have ~4.8s and
@@ -11279,6 +11269,10 @@ class WhoopBleClient(
         // below gates on this snapshot — never a fresh `backfiller.sessionRowsPersisted` re-read that a
         // re-kicked session / trailing frames could have mutated across the main-looper↔BLE-thread boundary.
         val rowsThisSession = backfiller.sessionRowsPersisted
+        if (com.noop.BuildConfig.APPLICATION_ID.endsWith(".staging")) {
+            Log.i("BroopSync", "history exit complete=${reason == "HISTORY_COMPLETE"} timeout=${reason == "timeout"} " +
+                "rowsWritten=${rowsThisSession > 0} stalled=${backfiller.persistStalled}")
+        }
         val persistedSensorRows = rowsThisSession > 0
         val (bankedSensorRecords, bankedNothingRaw) = classifyCompletedOffload(
             decodedChunks = decodedChunksThisSession,
@@ -11350,7 +11344,18 @@ class WhoopBleClient(
         // key reported one strap's sync on another's screen — a 5/MG with zero banked rows reading
         // "Last sync: 4d ago" from its paired 4.0, which is what sent this whole investigation after a
         // regression that never existed.
-        if (reason == "HISTORY_COMPLETE") NoopPrefs.setLastSyncAtFor(context, lastDeviceAddress, nowSec)
+        if (reason == "HISTORY_COMPLETE") {
+            NoopPrefs.setLastSyncAtFor(context, lastDeviceAddress, nowSec)
+            if (unbondedProbeStartedThisLink && unbondedProbeEvidence == UnbondedProbeEvidence.ANSWERS_COMMANDS &&
+                !helloWrittenThisLink && !backfiller.persistStalled && NoopPrefs.helloSuppressed(context, lastDeviceAddress)
+            ) {
+                NoopPrefs.recordUnbondedHistory(context, lastDeviceAddress)
+                _state.update { it.copy(pairingHint = null) }
+            }
+            if (com.noop.BuildConfig.APPLICATION_ID.endsWith(".staging")) {
+                Log.i("BroopSync", "history complete, rowsWritten=${backfiller.sessionRowsPersisted > 0} stalled=${backfiller.persistStalled}")
+            }
+        }
         // #57 debug: write-health signal for the export. "Last sync" fires even on an empty/failed offload,
         // so it can't distinguish "0 rows because the strap was empty" from "0 rows because writes FAILED".
         // Record the last time rows actually landed, and the last time an offload STALLED on a persist

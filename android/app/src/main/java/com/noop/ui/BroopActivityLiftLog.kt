@@ -42,7 +42,6 @@ import com.noop.data.LiftSetEntity
 import com.noop.data.WhoopDatabase
 import com.noop.data.WorkoutRow
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -465,13 +464,12 @@ private fun BroopLiftSessionView(store: BroopLiftStore, session: LiftSessionRow,
     var finish by remember { mutableStateOf(false) }
     var sessionRpe by rememberSaveable(session.id) { mutableStateOf("") }
     var note by rememberSaveable(session.id) { mutableStateOf(session.note ?: "") }
-    var now by remember { mutableStateOf(System.currentTimeMillis() / 1000) }
+    val now = rememberLiftClock(session.endTs == null)
     var plan by remember { mutableStateOf<List<LiftProgramItemRow>>(emptyList()) }
     var setStartedAt by rememberSaveable(session.id) { mutableStateOf<Long?>(null) }
     var editingSet by remember { mutableStateOf<LiftSetEntity?>(null) }
     LaunchedEffect(session.id) {
         session.programId?.let { id -> plan = store.items(id); if (exercise.isBlank()) exercise = plan.firstOrNull()?.exercise ?: "" }
-        while (session.endTs == null) { delay(1000); now = System.currentTimeMillis() / 1000 }
     }
     val rows = sets.map { it.metricRow() }
     val volume = LiftMetrics.volumeLoadKg(rows)

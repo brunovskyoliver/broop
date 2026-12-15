@@ -245,6 +245,8 @@ class SchemaOracleTest {
         val grdb = oracle.getJSONArray("grdbMigrations").strings()
         assertEquals("duplicate GRDB migration identifier in schema_oracle.json", grdb.size, grdb.toSet().size)
         grdb.forEachIndexed { i, id ->
+            // The fork shipped the upstream ECG identifier at position 51. Renaming it replays the migration.
+            if (i == 50 && id == "v48-ecg-waveform") return@forEachIndexed
             val n = id.removePrefix("v").takeWhile { it.isDigit() }.toIntOrNull()
             assertEquals(
                 "GRDB migration '$id' claims v$n but is #${i + 1} in registration order — two migrations " +

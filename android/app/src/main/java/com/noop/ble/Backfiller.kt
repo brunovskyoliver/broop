@@ -352,6 +352,9 @@ class Backfiller(
      * Port of Swift `begin()`.
      */
     fun begin(family: DeviceFamily = DeviceFamily.WHOOP4, continuedAfterRows: Boolean = false) {
+        if (com.noop.BuildConfig.APPLICATION_ID.endsWith(".staging")) {
+            android.util.Log.i("BroopSync", "history session started")
+        }
         this.family = family
         this.continuedAfterRows = continuedAfterRows
         isBackfilling = true
@@ -720,6 +723,9 @@ class Backfiller(
                 // Success-side observability (#150): tally what actually persisted so the session can emit
                 // "persisted N rows (M with motion) across K night(s)" — the win-rate signal we never logged.
                 val (rows, motion, nights) = chunkTally(counts, decoded.gravity.map { it.ts } + decoded.hr.map { it.ts })
+                if (sessionRowsPersisted == 0 && rows > 0 && com.noop.BuildConfig.APPLICATION_ID.endsWith(".staging")) {
+                    android.util.Log.i("BroopSync", "history transaction committed new sensor rows")
+                }
                 sessionRowsPersisted += rows
                 // #2019: the v26 optical census, folded per chunk. Counted on what the DECODER produced
                 // rather than on what the store kept, because an un-reconstructable window is a decode
@@ -825,6 +831,9 @@ class Backfiller(
         }
 
         ackTrim(trim, endData)
+        if (lastAckedTrim == null && com.noop.BuildConfig.APPLICATION_ID.endsWith(".staging")) {
+            android.util.Log.i("BroopSync", "history cursor saved, decoded=${committed?.isEmpty == false}")
+        }
         lastAckedTrim = trim   // #364: record the advanced cursor for the auto-continue spin-detector
         committed?.takeIf { !it.isEmpty }?.let(onChunkCommitted)
     }

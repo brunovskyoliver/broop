@@ -86,7 +86,7 @@ class SharedPrefsPushProgressStore private constructor(
     }
 
     companion object {
-        private const val PREFS = "self_hosted_push_progress"
+        internal const val PREFS = "self_hosted_push_progress"
         private const val KEY_DEVICES = "known_devices"
         private val HASH_PATTERN = Regex("[0-9a-f]{64}")
 

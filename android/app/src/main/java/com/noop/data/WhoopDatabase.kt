@@ -52,6 +52,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PpgWaveformSampleEntity::class,
         EcgWaveformSampleEntity::class,
         V18AuxSampleEntity::class,
+        RawChunk::class,
         AppleStepHour::class,
         CoachMessageRow::class,
         LiftExerciseRow::class,
@@ -60,7 +61,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LiftSessionRow::class,
         LiftSetEntity::class,
     ],
-    version = 43,
+    version = 45,
     // #775: ON so Room's KSP processor writes the generated schema (every table's exact `CREATE TABLE`,
     // columns in declaration order with affinity/NOT NULL/default, PK and indices) as JSON. That export
     // is what lets a plain JVM test — no device, no Robolectric — read Android's REAL schema and compare
@@ -71,7 +72,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     exportSchema = true,
 )
 abstract class WhoopDatabase : RoomDatabase() {
-    abstract fun whoopDao(): WhoopDao
+    protected abstract fun hotDao(): WhoopDao
+    private val tiered by lazy { ChunkDao(this, hotDao()) }
+    fun whoopDao(): WhoopDao = tiered
 
     /** Read-only, schema-neutral snapshots for the opt-in self-hosted push worker. */
     fun pushDao(): PushDao = PushDao(this)
@@ -80,7 +83,7 @@ abstract class WhoopDatabase : RoomDatabase() {
         const val DB_NAME = "noop_whoop.db"
         /** Room schema version — MUST equal the `@Database(version = …)` above. Surfaced in the backup
          *  manifest (#1410) so an export states its schema. Bump both together on a migration. */
-        const val SCHEMA_VERSION = 43
+        const val SCHEMA_VERSION = 45
 
         @Volatile
         private var instance: WhoopDatabase? = null
@@ -1171,6 +1174,15 @@ abstract class WhoopDatabase : RoomDatabase() {
             }
         }
 
+        // Populated streams move later on external power, outside the startup transaction.
+        internal val MIGRATION_43_44 = object : Migration(43, 44) {
+            override fun migrate(db: SupportSQLiteDatabase) = StreamLayout.compactEmpty(db)
+        }
+
+        internal val MIGRATION_44_45 = object : Migration(44, 45) {
+            override fun migrate(db: SupportSQLiteDatabase) = RawChunks.create(db)
+        }
+
         /**
          * Every migration the builder registers, as a VALUE rather than an argument list.
          *
@@ -1198,7 +1210,7 @@ abstract class WhoopDatabase : RoomDatabase() {
             MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30,
             MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36,
             MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41,
-            MIGRATION_41_42, MIGRATION_42_43,
+            MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45,
         )
 
         private fun build(appContext: Context): WhoopDatabase =
@@ -1220,6 +1232,9 @@ abstract class WhoopDatabase : RoomDatabase() {
                 // #548: no calibrated SpO₂ in the seed (import-only).
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
+                        StreamLayout.compactEmpty(db)
+                        db.execSQL("DROP TABLE rawChunk") // Room just created the empty rowid variant.
+                        RawChunks.create(db)
                         val now = System.currentTimeMillis() / 1000
                         db.execSQL(
                             "INSERT OR IGNORE INTO `pairedDevice` " +

@@ -29,7 +29,7 @@ class RepositoryPruningSqliteTest {
     private val owners = listOf("my-whoop", "my-whoop-noop")
     private val rawTables = listOf(
         "hrSample", "ppgHrSample", "rrInterval", "skinTempSample", "stepSample", "respSample",
-        "gravitySample", "spo2Sample", "sleepStateSample", "ppgWaveformSample", "v18AuxSample",
+        "gravitySample", "spo2Sample", "sleepStateSample", "ppgWaveformSample", "ecgWaveformSample", "v18AuxSample",
         "event", "battery",
     )
 

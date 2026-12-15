@@ -28,7 +28,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,9 +144,9 @@ private fun BroopHealthStressTile(vm: AppViewModel, onClick: () -> Unit) {
 private fun BroopHealthLiveCard(vm: AppViewModel, onClick: () -> Unit) {
     val live by vm.live.collectAsStateWithLifecycle()
     val bpm by vm.bpm.collectAsStateWithLifecycle()
-    DisposableEffect(vm) {
+    LifecycleStartEffect(vm) {
         vm.requestRealtimeHr()
-        onDispose { vm.releaseRealtimeHr() }
+        onStopOrDispose { vm.releaseRealtimeHr() }
     }
     val hr = displayHr(bpm, live)
     BroopCard(onClick = onClick) {

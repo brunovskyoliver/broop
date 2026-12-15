@@ -214,7 +214,9 @@ class SelfHostedPushWorker(
             return ExecutionOutcome(Execution.COMPLETE)
         }
         // Room is first opened here, after the stale-work, endpoint, network-policy, token and identity gates.
-        val dao = WhoopDatabase.get(applicationContext).pushDao()
+        val database = WhoopDatabase.get(applicationContext)
+        com.noop.data.StreamLayoutWorker.prepareExport(applicationContext, database)
+        val dao = database.pushDao()
         val progress = EndpointScopedProgressStore(
             SharedPrefsPushProgressStore.from(applicationContext),
             namespace,

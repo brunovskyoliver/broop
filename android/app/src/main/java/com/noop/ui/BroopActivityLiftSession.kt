@@ -1,5 +1,9 @@
 package com.noop.ui
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,8 +38,7 @@ internal fun BroopLiftMiniBar(vm: AppViewModel, onClick: () -> Unit) {
     val controller = vm.broopLift
     val engine = controller.engine ?: return
     if (!controller.isActive || controller.isPresented) return
-    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
-    LaunchedEffect(engine.stage, controller.revision) { while (true) { now = System.currentTimeMillis() / 1000; delay(1000) } }
+    val now = rememberLiftClock()
     val slot = engine.currentSlot ?: engine.nextPendingSlot
     BroopCard(onClick = onClick) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -63,13 +66,12 @@ internal fun BroopLiftActiveSessionView(vm: AppViewModel, store: BroopLiftStore,
     var adding by remember { mutableStateOf(false) }
     var finish by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<LiftSlot?>(null) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+    val now = rememberLiftClock()
     val live by vm.live.collectAsStateWithLifecycle()
     LaunchedEffect(session.id) {
         try { controller.attach(session, session.programId?.let { store.items(it) }.orEmpty(), store.exercises(), recorded) }
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { error = uiString(R.string.broop_body_the_strength_log_could_not_be_read_please_try_c258dbd) }
-        while (true) { now = System.currentTimeMillis() / 1000; delay(1000) }
     }
     val engine = controller.engine
     Dialog(onDismissRequest = { if (!controller.saving) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -226,4 +228,19 @@ private fun BroopLiftChoice(yes: String, no: String, value: Boolean?, onChange: 
         TextButton(onClick = { onChange(true) }) { Text(yes, color = if (value == true) BroopPalette.teal else BroopPalette.textBody) }
         TextButton(onClick = { onChange(false) }) { Text(no, color = if (value == false) BroopPalette.teal else BroopPalette.textBody) }
     }
+}
+
+@Composable
+internal fun rememberLiftClock(running: Boolean = true): Long {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+    LaunchedEffect(lifecycle, running) {
+        if (running) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis() / 1000
+                delay(1000)
+            }
+        }
+    }
+    return now
 }

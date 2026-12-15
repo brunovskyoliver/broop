@@ -210,3 +210,7 @@ internal fun giveUpSuppressesHello(authRefusal: Boolean): Boolean = !authRefusal
  */
 internal fun helloSuppressionPrefKey(peripheralId: String?): String? =
     peripheralId?.trim()?.takeIf { it.isNotEmpty() }?.let { "noop.helloUnanswered.${it.lowercase()}" }
+
+/** A previous successful offload is relevant only while this strap can still take the probe path. */
+internal fun suppressedHistoryHint(probeEnabled: Boolean, completed: Boolean): String? =
+    if (probeEnabled && completed) null else BondRefusalGiveUp.helloSuppressedHint()

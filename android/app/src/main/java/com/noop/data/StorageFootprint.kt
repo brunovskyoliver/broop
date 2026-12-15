@@ -55,6 +55,17 @@ internal class StorageFootprint(private val db: WhoopDatabase) {
         for ((key, table) in STORAGE_TABLES) {
             val rows = rowCounts[key] ?: continue
             if (rows <= 0) continue
+            val stream = RawStream.entries.firstOrNull { it.table == table }
+            var packed = 0L
+            var remaining = rows
+            if (stream != null) {
+                raw.query("SELECT SUM(n),SUM(length(data)) FROM rawChunk WHERE stream=${stream.code}").use {
+                    it.moveToFirst()
+                    remaining = maxOf(0, rows - it.getInt(0))
+                    packed = it.getLong(1)
+                    if (packed > 0) out[key] = packed.toInt()
+                }
+            }
             val cols = mutableListOf<String>()
             raw.query(SimpleSQLiteQuery("PRAGMA table_info(`$table`)")).use { c ->
                 val i = c.getColumnIndex("name")
@@ -64,7 +75,7 @@ internal class StorageFootprint(private val db: WhoopDatabase) {
             val terms = cols.joinToString(" + ") { col -> rowSizeTerm(col) }
             val sql = "SELECT AVG(n) FROM (SELECT ($terms) AS n FROM `$table` LIMIT $limit)"
             raw.query(SimpleSQLiteQuery(sql)).use { c ->
-                if (c.moveToFirst() && !c.isNull(0)) out[key] = Math.round(c.getDouble(0) * rows).toInt()
+                if (c.moveToFirst() && !c.isNull(0)) out[key] = (packed + Math.round(c.getDouble(0) * remaining)).toInt()
             }
         }
         out.toMap()

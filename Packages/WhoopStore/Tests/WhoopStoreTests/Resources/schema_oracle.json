@@ -1,6 +1,6 @@
 {
   "_readme": "SHARED Room<->GRDB SCHEMA ORACLE (#775). Two byte-identical copies: Packages/WhoopStore/Tests/WhoopStoreTests/Resources/schema_oracle.json and android/app/src/test/resources/schema_oracle.json. SchemaOracleTests.swift compares GRDB's PRAGMA table_info/index_list against it; SchemaOracleTest.kt compares Room's exported schema JSON against it. `columns` is the iOS/GRDB shape in GRDB column order (macOS is the reference implementation); every way Android differs is spelled out in an `android` / `iosAbsent` / `androidColumnOrder` override naming a key in `divergenceReasons`. Adding a column, reordering one, or changing a type/nullability on one platform only fails both suites until it is either fixed or written down here.",
-  "roomVersion": 42,
+  "roomVersion": 45,
   "grdbMigrations": [
     "v1",
     "v2",
@@ -2428,8 +2428,7 @@
       "reason": "Rebuildable checkpoints and raw-input revisions for iOS background analysis; Android has a different execution lifecycle."
     },
     "rawChunk": {
-      "platform": "ios_only",
-      "reason": "Cold tier of the six dense raw streams (GRDB v52-raw-chunk): closed hours packed into one blob per (stream, device, hour). Android keeps every row in its stream tables; a .noopbak carries whichever layout its platform wrote, and the GRDB migrator adds this table to an older iOS backup on open.",
+      "platform": "both",
       "columns": [
         {
           "name": "stream",

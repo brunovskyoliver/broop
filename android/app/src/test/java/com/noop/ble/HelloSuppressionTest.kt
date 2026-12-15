@@ -9,6 +9,13 @@ import org.junit.Test
 
 /** The #1635 hello-suppression rules: when to skip the handshake, and which give-up cause suppresses. */
 class HelloSuppressionTest {
+    @Test fun liveOnlyHintRequiresNoWorkingHistoryPath() {
+        assertNull(suppressedHistoryHint(probeEnabled = true, completed = true))
+        assertNotNull(suppressedHistoryHint(probeEnabled = false, completed = true))
+        assertNotNull(suppressedHistoryHint(probeEnabled = true, completed = false))
+        assertNotNull(suppressedHistoryHint(probeEnabled = false, completed = false))
+    }
+
     @Test
     fun `an unlatched strap always gets its handshake`() {
         assertTrue(shouldSendClientHello(suppressedForDevice = false, userInitiated = false))

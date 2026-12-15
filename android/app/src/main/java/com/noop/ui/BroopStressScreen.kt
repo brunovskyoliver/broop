@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -53,19 +56,22 @@ internal fun rememberBroopStressDay(vm: AppViewModel, day: String): State<BroopS
     val days by vm.recentDays.collectAsStateWithLifecycle()
     val sync by vm.lastHistorySyncAt.collectAsStateWithLifecycle()
     val workouts by vm.workouts.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val device = vm.activeStrapId
     return androidx.compose.runtime.key(vm, device, day) {
-        produceState(BroopStressLoad(day), days, sync, workouts) {
-        value = BroopStressLoad(day)
-        do {
-            try {
-                val result = withContext(Dispatchers.Default) { StressAnalysisStore.analyzeDay(vm.repo, device, day) }
-                value = BroopStressLoad(day, result, loading = false)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { value = BroopStressLoad(day, loading = false, failed = true) }
-            if (day != LocalDate.now().toString()) break
-            delay(60_000)
-        } while (isActive)
+        produceState(BroopStressLoad(day), days, sync, workouts, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                value = BroopStressLoad(day)
+                do {
+                    try {
+                        val result = withContext(Dispatchers.Default) { StressAnalysisStore.analyzeDay(vm.repo, device, day) }
+                        value = BroopStressLoad(day, result, loading = false)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { value = BroopStressLoad(day, loading = false, failed = true) }
+                    if (day != LocalDate.now().toString()) break
+                    delay(60_000)
+                } while (isActive)
+            }
         }
     }
 }
@@ -138,10 +144,10 @@ internal data class BroopStressNow(val level: Double?, val active: Boolean, val 
 @Composable
 internal fun rememberBroopStressNow(vm: AppViewModel, result: StressMonitor.DayResult?): BroopStressNow? {
     val today = result?.day == LocalDate.now().toString()
-    DisposableEffect(vm, result?.wake, today, vm.activeStrapId) {
+    LifecycleStartEffect(vm, result?.wake, today, vm.activeStrapId) {
         val ref = result?.wake
         if (today && ref != null) vm.broopStressLive.attach(ref, result.day, vm.activeStrapId)
-        onDispose { if (today && ref != null) vm.broopStressLive.detach() }
+        onStopOrDispose { if (today && ref != null) vm.broopStressLive.detach() }
     }
     val now = System.currentTimeMillis() / 1000
     if (today) when (val live = vm.broopStressLive.reading) {

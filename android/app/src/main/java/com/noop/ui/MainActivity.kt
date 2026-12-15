@@ -1607,7 +1607,22 @@ object NoopPrefs {
     /** Latch or clear the hello suppression for one device. A blank address writes nothing. */
     fun setHelloSuppressed(context: Context, peripheralId: String?, suppressed: Boolean) {
         val key = com.noop.ble.helloSuppressionPrefKey(peripheralId) ?: return
-        of(context).edit().apply { if (suppressed) putBoolean(key, true) else remove(key) }.apply()
+        of(context).edit().apply {
+            if (suppressed) putBoolean(key, true) else {
+                remove(key)
+                remove("$key.historyComplete")
+            }
+        }.apply()
+    }
+
+    fun recordUnbondedHistory(context: Context, peripheralId: String?) {
+        val key = com.noop.ble.helloSuppressionPrefKey(peripheralId) ?: return
+        if (helloSuppressed(context, peripheralId)) of(context).edit().putBoolean("$key.historyComplete", true).apply()
+    }
+
+    fun hasUnbondedHistory(context: Context, peripheralId: String?): Boolean {
+        val key = com.noop.ble.helloSuppressionPrefKey(peripheralId) ?: return false
+        return of(context).getBoolean("$key.historyComplete", false)
     }
 
     /** Record a firmware string against the device it came from. A blank address writes nothing rather
