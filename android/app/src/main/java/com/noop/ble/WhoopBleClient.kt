@@ -2052,6 +2052,7 @@ class WhoopBleClient(
             maxAutoContinues: Int = MAX_AUTO_CONTINUES,
             behindGapSeconds: Long = AUTO_CONTINUE_BEHIND_GAP_SECONDS,
             futureSkewSeconds: Long = AUTO_CONTINUE_FUTURE_SKEW_SECONDS,
+            sessionNewestTs: Long? = null,
         ): Boolean {
             if (!stillConnected) return false                          // 1
             if (consecutiveCount >= maxAutoContinues) return false      // 4 (cap)
@@ -2089,6 +2090,12 @@ class WhoopBleClient(
             // stale/PAST-epoch case 2b exists for (#451) reads BEHIND the frontier, never future-dated,
             // so it falls through untouched below.
             if (futureDated) return false
+            // 2c: this session already stored records from within [behindGapSeconds] of now. The strap hands
+            // history over oldest first, so there is no backlog behind them, only the seconds it recorded
+            // while the offload ran. A 5/MG reports no newest record, so 2b alone decided there and chased
+            // that tail. Deliberately NOT [ourFrontierTs], which live heart rate keeps at "now" whatever the
+            // backlog. A record more than the gap ahead of the wall clock proves nothing and is ignored.
+            if (sessionNewestTs != null && kotlin.math.abs(wallNowUnix - sessionNewestTs) <= behindGapSeconds) return false
             // 2b (#451): GET_DATA_RANGE's "newest" can read a STALE / wrong-epoch value — a strap that was
             // fully discharged (or carries a previous owner's history) banks records across multiple clock
             // epochs and can latch an OLD one (e.g. 2024 when the real newest is 2026). That false "already
@@ -11558,7 +11565,7 @@ class WhoopBleClient(
             // it here let an empty session (which persisted 0 new rows) still look like real backlog and spin
             // to the cap. Snapshotting `> 0` at classify time = the auto-continue can't disagree with the
             // empty verdict, and a dup-only re-offload (0 new rows) stops instead of spinning.
-            maybeAutoContinueBackfill(trimAdvanced, persistedSensorRows)
+            maybeAutoContinueBackfill(trimAdvanced, persistedSensorRows, backfiller.sessionNewestStoredUnix)
         }
     }
 
@@ -11575,7 +11582,7 @@ class WhoopBleClient(
      * [BackfillTrigger.AUTO_CONTINUE], one of the un-floored triggers in [BackfillPolicy.shouldRun], so the
      * 15-min periodic floor can't suppress an in-progress backlog drain. Mirrors Swift `maybeAutoContinueBackfill`.
      */
-    private fun maybeAutoContinueBackfill(trimAdvanced: Boolean, persistedSensorRows: Boolean) {
+    private fun maybeAutoContinueBackfill(trimAdvanced: Boolean, persistedSensorRows: Boolean, sessionNewestTs: Long?) {
         val s = _state.value
         if (!s.connected || !s.bonded) return
         val newest = strapNewestTs
@@ -11631,6 +11638,7 @@ class WhoopBleClient(
                     lastTrimAdvanced = trimAdvanced,
                     consecutiveCount = count,
                     persistedSensorRows = persistedSensorRows,
+                    sessionNewestTs = sessionNewestTs,
                 )
             ) {
                 // #1012: name the stop honestly when the future-clock gate is what ended the chain —

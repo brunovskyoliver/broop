@@ -409,13 +409,15 @@ struct BackfillContinuation {
     /// `stillConnected`: link up + command channel usable. `strapNewestTs`: newest record the strap holds
     /// (GET_DATA_RANGE). `ourFrontierTs`: newest record WE'VE persisted (max HR ts). `wallNowUnix`: the
     /// REAL wall clock at decision time (#928 future-clock plausibility check; passed in so the predicate
-    /// stays pure). `lastTrimAdvanced`: the just-ended session moved the trim cursor. `consecutiveCount`:
+    /// stays pure). `sessionNewestTs`: newest record the just-ended session itself stored, live heart rate
+    /// excluded; nil when unknown. `lastTrimAdvanced`: the just-ended session moved the trim cursor. `consecutiveCount`:
     /// auto-continues already done this connection. Returns true to immediately re-kick beginBackfill;
     /// false to tear down to the floor.
     static func shouldAutoContinue(stillConnected: Bool,
                                    strapNewestTs: Int?,
                                    ourFrontierTs: Int?,
                                    wallNowUnix: Int,
+                                   sessionNewestTs: Int? = nil,
                                    persistedSensorRows: Bool = false,
                                    lastTrimAdvanced: Bool,
                                    consecutiveCount: Int,
@@ -459,6 +461,13 @@ struct BackfillContinuation {
         // PAST-epoch case 2b exists for (#451) reads BEHIND the frontier, never future-dated, so it
         // falls through untouched below.
         if futureDated { return false }
+        // 2c: this session already stored records from within `behindGapSeconds` of now. The strap hands
+        // history over oldest first, so there is no backlog behind them, only the seconds it recorded while
+        // the offload ran. A 5/MG reports no newest record, so 2b alone decided there and chased that tail:
+        // on one strap 317 of 515 sessions were re-kicks, each storing a handful of rows and leaving a few
+        // more to chase. Deliberately NOT `ourFrontierTs`, which live heart rate keeps at "now" whatever
+        // the backlog. A record more than the gap ahead of the wall clock proves nothing and is ignored.
+        if let stored = sessionNewestTs, abs(wallNowUnix - stored) <= behindGapSeconds { return false }
         // 2b (#451): GET_DATA_RANGE's "newest" can read a STALE / wrong-epoch value — a strap that was
         // fully discharged (or carries a previous owner's history) banks records across multiple clock
         // epochs, and the data-range "newest" can latch an OLD one (e.g. 2024 when the real newest is 2026).
@@ -682,8 +691,9 @@ public final class BLEManager: NSObject, ObservableObject {
     /// keep-alive tick from re-reading 0x2A19 every cycle. Twin of the Android `keepAliveTick % 2 == 0`
     /// ~60 s cadence (WhoopBleClient keepAliveFire).
     static func shouldPollWhoop5Battery(lastReadAt: Date?, now: Date = Date(),
-                                        charging: Bool = false) -> Bool {
+                                        charging: Bool = false, background: Bool = false) -> Bool {
         guard let last = lastReadAt else { return true }
+        if background { return now.timeIntervalSince(last) >= backgroundLinkReadIntervalSeconds }
         // #battery: same reasoning as `batteryPollDue` — a charging strap earns the finer cadence, so the
         // 5/MG time throttle halves while charging rather than leaving it a minute behind the 4.0.
         let minInterval = charging
@@ -716,6 +726,10 @@ public final class BLEManager: NSObject, ObservableObject {
     /// the repeating keep-alive ticks are spaced to this floor. Reset to nil on disconnect so the next
     /// connect reads immediately. Parity fix — Android was already at ~60 s, this brings iOS to match.
     static let whoop5BatteryReadMinIntervalSeconds: TimeInterval = 60
+    /// Off screen the read is spaced to this instead. Its answer is a delegate callback, so each one keeps
+    /// iOS from suspending the app, for a number that moves about 1% in an hour or two. The battery alerts are
+    /// fed by the same read and tolerate the wait.
+    static let backgroundLinkReadIntervalSeconds: TimeInterval = 15 * 60
     private var lastBatteryReadAt: Date?
     /// If a persisted/missing strap-family preference points at the wrong service, a service-filtered
     /// BLE scan can run forever even though the strap is nearby (the common "won't reconnect after an
@@ -1270,6 +1284,16 @@ public final class BLEManager: NSObject, ObservableObject {
     private var bondLoopPausedAt: Date?
     /// NotificationCenter token for the app-foreground salvage probe (installForegroundSalvageProbe).
     private var foregroundSalvageObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
+    /// When the live 0x2A37 subscription was switched off on this link; nil while it is on.
+    private var liveHRPausedAt: Date?
+    private var pausedLinkDrops = PausedLinkDropGuard()
+    private var lastLiveHRKeptReason: String?
+    /// When an offload last stored sensor rows from the current strap. In memory: a relaunch proves it again.
+    private var lastProductiveOffloadAt: Date?
+    static let pausedBounceFuseSeconds: TimeInterval = 3600
+    /// Names the feature that needs live heart rate off screen, nil when none does. Set by the app.
+    var liveHRConsumer: (() -> String?)?
     /// Multi-WHOOP stale-pin recovery (#52). Consecutive "Encryption/Authentication is insufficient" bond
     /// refusals on the CURRENTLY PINNED peripheral. A stale registry pin (pointing at a strap that bonds to
     /// the official app / isn't really here) makes `connect()` drop the strap that DOES bond and loop
@@ -1981,7 +2005,63 @@ public final class BLEManager: NSObject, ObservableObject {
         foregroundSalvageObserver = NotificationCenter.default.addObserver(
             forName: name, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.salvageProbeIfBondLoopPaused() }
+            Task { @MainActor in
+                self?.salvageProbeIfBondLoopPaused()
+                self?.screenVisibilityChanged()
+            }
+        }
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.screenVisibilityChanged() }
+        }
+    }
+
+    // MARK: Live heart rate off screen
+
+    /// Re-decide the live stream and the offload cadence when the app comes on or goes off screen.
+    private func screenVisibilityChanged() {
+        reconcileLiveHR()
+        // The one-shot timer was armed with the other state's interval.
+        if backfillTimer != nil { startBackfillTimer() }
+    }
+
+    /// Subscribe to or unsubscribe from 0x2A37 as `BackgroundLiveHRPolicy` says. Idempotent, and called from every
+    /// place its inputs change: screen visibility, a finished offload, the keep-alive tick, a new consumer.
+    /// It only changes a notification subscription, so nothing is written to the strap's own state.
+    func reconcileLiveHR() {
+        let now = Date()
+        let decision = BackgroundLiveHRPolicy.decide(
+            isBackground: isOffScreen,
+            family: selectedModel.deviceFamily,
+            sessionReady: state.connected && state.bonded && connectHandshakeDone,
+            backfilling: backfilling,
+            historyProven: BackgroundLiveHRPolicy.historyProven(lastProductiveOffloadAt: lastProductiveOffloadAt, now: now),
+            consumer: screenWantsRealtime || continuousCaptureWantsNow() ? "realtime stream wanted" : liveHRConsumer?(),
+            suspendedByDrops: pausedLinkDrops.isSuspended(now: now))
+        switch decision {
+        case .pause:
+            lastLiveHRKeptReason = nil
+            guard liveHRPausedAt == nil, let p = peripheral, p.state == .connected,
+                  let c = heartRateCharacteristic, c.isNotifying else { return }
+            liveHRPausedAt = now
+            p.setNotifyValue(false, for: c)
+            state.clearLiveHeartRate()
+            Task { @MainActor in await collector?.flushStandardHR(reason: .background) }
+            log("Live HR: paused off screen; the strap's history offload carries heart rate and R-R")
+        case .stream(let reason):
+            // One line per reason, so a log shows why the app was kept awake.
+            if isOffScreen, state.connected, liveHRPausedAt == nil, reason != lastLiveHRKeptReason {
+                lastLiveHRKeptReason = reason
+                log("Live HR: streaming off screen (\(reason))")
+            }
+            // An offload that starts while paused must not switch the stream back on for its duration.
+            guard liveHRPausedAt != nil, !(isOffScreen && backfilling) else { return }
+            liveHRPausedAt = nil
+            lastDataAt = now   // the stall fuse restarts with the stream
+            guard let p = peripheral, p.state == .connected, let c = heartRateCharacteristic else { return }
+            p.setNotifyValue(true, for: c)
+            log("Live HR: resumed (\(reason))")
         }
     }
 
@@ -2068,6 +2148,7 @@ public final class BLEManager: NSObject, ObservableObject {
     /// path invokes it, so with one WHOOP the id stays "my-whoop" throughout.
     public func setActiveDeviceId(_ id: String) {
         guard !id.isEmpty else { return }
+        if id != deviceId { lastProductiveOffloadAt = nil }   // one strap's history does not vouch for another's
         deviceId = id
         collector?.deviceId = id
         backfiller?.deviceId = id
@@ -2880,6 +2961,7 @@ public final class BLEManager: NSObject, ObservableObject {
         // never a fresh `backfiller.sessionRowsPersisted` re-read that a re-kicked session / trailing frames
         // could have mutated across the offload boundary.
         let persistedSensorRows = (backfiller?.sessionRowsPersisted ?? 0) > 0
+        if persistedSensorRows { lastProductiveOffloadAt = Date() }
         if persistedSensorRows { consecutiveEmptyOffloads = 0 }
         else if consecutiveAutoContinues == 0 { consecutiveEmptyOffloads += 1 }
         if reason == "HISTORY_COMPLETE" {
@@ -3066,6 +3148,7 @@ public final class BLEManager: NSObject, ObservableObject {
                                                                   bankedThisOffload: bankedThisOffload)
             }
         }
+        reconcileLiveHR()            // off screen, a finished offload is when the live stream can go quiet
         checkStrapLiveness()         // safety-net: strap ahead of us AND our frontier frozen ⇒ stuck?
         // #364 / #25: a session that ended on the 60s IDLE cap OR on a true HISTORY_COMPLETE while still
         // connected, with more backlog to fetch and the trim still advancing, immediately re-kicks another
@@ -3084,7 +3167,8 @@ public final class BLEManager: NSObject, ObservableObject {
             // Snapshotting `> 0` = the auto-continue can't disagree with the empty verdict, and a dup-only
             // re-offload (0 new rows) stops instead of spinning on already-synced data.
             maybeAutoContinueBackfill(trimAdvanced: trimAdvanced,
-                                      persistedSensorRows: persistedSensorRows)
+                                      persistedSensorRows: persistedSensorRows,
+                                      sessionNewestTs: backfiller?.sessionNewestStoredUnix)
         }
     }
 
@@ -3099,7 +3183,7 @@ public final class BLEManager: NSObject, ObservableObject {
     /// `trimAdvanced` is the spin-detector signal computed in exitBackfilling (did this session move the
     /// trim cursor vs the previous one) — passed in because exitBackfilling has already advanced
     /// `lastSessionEndTrim` past the comparison point by the time this Task runs.
-    private func maybeAutoContinueBackfill(trimAdvanced: Bool, persistedSensorRows: Bool) {
+    private func maybeAutoContinueBackfill(trimAdvanced: Bool, persistedSensorRows: Bool, sessionNewestTs: Int?) {
         // Cheap pre-checks first (no Task if we already know we won't continue): still connected, under
         // the cap, and the trim moved. The frontier read only happens when those already hold.
         guard state.connected, state.bonded else { return }
@@ -3146,6 +3230,7 @@ public final class BLEManager: NSObject, ObservableObject {
                 strapNewestTs: newest,
                 ourFrontierTs: frontier,
                 wallNowUnix: wallNow,
+                sessionNewestTs: sessionNewestTs,
                 persistedSensorRows: persistedSensorRows,
                 lastTrimAdvanced: trimAdvanced,
                 consecutiveCount: count) else {
@@ -3359,6 +3444,7 @@ public final class BLEManager: NSObject, ObservableObject {
         marginalRadio.reset()
         standardHRFallback = false
         state.standardHRMode = nil
+        reconcileLiveHR()
         enableLiveNotifications(reason: "start realtime")
         send(.sendR10R11Realtime, payload: [0x01])   // the heavy burst rides alongside the toggle on Live
         reconcileRealtime()                          // arms TOGGLE_REALTIME_HR(1) on the off→on edge
@@ -3432,7 +3518,7 @@ public final class BLEManager: NSObject, ObservableObject {
     private func nextBackfillInterval() -> Int {
         // Low refresh moves the BASE the other levers stretch from; each one composes with `max`, so the
         // cadence can only get quieter, never faster than the user asked for.
-        let base = BLEManager.baseBackfillInterval(lowRefresh: lowRefreshMode)
+        let base = max(BLEManager.baseBackfillInterval(lowRefresh: lowRefreshMode), Int(backgroundOffloadFloor()))
         // #battery: known-empty-history 5/MG → stretch to the 45-min floor before any battery lever.
         if selectedModel.deviceFamily == .whoop5 {
             let stretched = BLEManager.whoop5EmptyHistoryBackfillInterval(
@@ -4885,6 +4971,7 @@ public final class BLEManager: NSObject, ObservableObject {
         // door again rather than letting an unbonded link issue puffin work that cannot land.
         guard keepAliveMayRun(connected: state.connected, didBond: didBond,
                               bonded: state.bonded, family: selectedModel.deviceFamily) else { return }
+        reconcileLiveHR()
         if didBond { enableLiveNotifications(reason: "keepalive") }
         // Liveness watchdog: if NOTHING has arrived for a while, the stream/link stalled.
         // Bounce the connection — the auto-rescan on disconnect re-bonds and resumes streaming.
@@ -4895,8 +4982,10 @@ public final class BLEManager: NSObject, ObservableObject {
         // wide fuse on `historyEmpty`, so a 5/MG that DID serve history still thrashed on the 120s fuse
         // (#1414). Widen to the whole 5/MG family; WHOOP 4 (real "not recording" path) keeps the tight 120s.
         // (`historyEmpty` still gates the battery-backfill interval below — a separate concern, left as-is.)
-        let bounceFuse: TimeInterval =
-            selectedModel.deviceFamily == .whoop5 ? 600 : 120
+        // With the live stream paused off screen (`BackgroundLiveHRPolicy`) silence is what a healthy link sounds
+        // like between the strap's own events, a few minutes apart, so the fuse is an hour there.
+        let bounceFuse: TimeInterval = liveHRPausedAt != nil ? BLEManager.pausedBounceFuseSeconds
+            : selectedModel.deviceFamily == .whoop5 ? 600 : 120
         if Date().timeIntervalSince(lastDataAt) > bounceFuse {
             log("No data for >\(Int(bounceFuse))s — bouncing link to resume streaming")
             if let p = peripheral { central.cancelPeripheralConnection(p) }
@@ -4915,7 +5004,8 @@ public final class BLEManager: NSObject, ObservableObject {
         // The stash is written in `didReadRSSI`, not here: a request that never answers must leave the
         // previous reading's AGE growing rather than stamping a fresh time on a stale value.
         if let p = peripheral,
-           Date().timeIntervalSince(lastRssiReadAt ?? .distantPast) >= BLEManager.rssiReadIntervalSeconds {
+           Date().timeIntervalSince(lastRssiReadAt ?? .distantPast)
+            >= (isOffScreen ? BLEManager.backgroundLinkReadIntervalSeconds : BLEManager.rssiReadIntervalSeconds) {
             lastRssiReadAt = Date()
             p.readRSSI()
         }
@@ -4934,7 +5024,7 @@ public final class BLEManager: NSObject, ObservableObject {
         if !didBond, selectedModel.deviceFamily == .whoop5,
            let p = peripheral, let b = batteryCharacteristic, b.properties.contains(.read),
            BLEManager.shouldPollWhoop5Battery(lastReadAt: lastBatteryReadAt,
-                                              charging: state.charging == true) {
+                                              charging: state.charging == true, background: isOffScreen) {
             p.readValue(for: b)
             lastBatteryReadAt = Date()
             log("Reading 5/MG battery (unbonded keep-alive) (#1953)")
@@ -5015,6 +5105,17 @@ public final class BLEManager: NSObject, ObservableObject {
         backfillTimer = t
     }
 
+    /// Off screen in the sense iOS suspends on. `.inactive` (app switcher, an incoming call) still counts as on screen.
+    private var isOffScreen: Bool { UIApplication.shared.applicationState == .background }
+
+    /// `BackfillPolicy.backgroundFloorSeconds` off screen, 0 on screen. The inactivity and stand reminders are
+    /// evaluated when an offload completes, so while either is on the ordinary cadence stays.
+    private func backgroundOffloadFloor() -> TimeInterval {
+        guard isOffScreen, !InactivityPrefs.isEnabled(),
+              !UserDefaults.standard.bool(forKey: StandReminderNotifier.K.enabled) else { return 0 }
+        return BackfillPolicy.backgroundFloorSeconds
+    }
+
     /// The single gated entry point for every historical-offload kick. Applies the connection/state
     /// gate AND the BackfillPolicy rate-limiter for the trigger. On a go: records the attempt time
     /// (persisted) and starts the offload.
@@ -5037,7 +5138,8 @@ public final class BLEManager: NSObject, ObservableObject {
                                        emptyStreak: max(emptySyncTracker.consecutiveEmptySyncs, consecutiveEmptyOffloads),
                                        clockUntrusted: clockUntrusted,
                                        interrupted: interrupted,
-                                       notificationFloor: TimeInterval(nextBackfillInterval())) else {
+                                       notificationFloor: TimeInterval(nextBackfillInterval()),
+                                       backgroundFloor: backgroundOffloadFloor()) else {
             if case .notification = trigger { return false }
             log("Backfill: \(trigger) skipped (rate-limited; last \(last.map { Int(now - $0) } ?? -1)s ago)")
             return false
@@ -5094,6 +5196,10 @@ public final class BLEManager: NSObject, ObservableObject {
     }
 
     var backgroundSyncInterval: TimeInterval { TimeInterval(nextBackfillInterval()) }
+
+    /// The interval the sync-stall reminder doubles into its deadline. A suspended app syncs on the first strap
+    /// event after the floor, not on the floor, so the reminder must allow for a quiet stretch between events.
+    var stallReminderInterval: TimeInterval { max(backgroundSyncInterval, 45 * 60) }
 
     /// A refresh wake can retry a paused connection after its cooldown, even when no BLE event arrived.
     /// Connected links use the same adaptive policy as incoming characteristic notifications.
@@ -5305,7 +5411,7 @@ public final class BLEManager: NSObject, ObservableObject {
             cmdNotifyCharacteristic,
             eventNotifyCharacteristic,
             dataNotifyCharacteristic,
-            heartRateCharacteristic,
+            liveHRPausedAt == nil ? heartRateCharacteristic : nil,   // paused off screen: do not undo it here
             batteryCharacteristic,
         ].compactMap { $0 }
         // #613: normally skip already-notifying chars (requestNotify would just log "already active" on
@@ -5329,7 +5435,7 @@ public final class BLEManager: NSObject, ObservableObject {
         if let b = batteryCharacteristic, b.properties.contains(.read),
            selectedModel.deviceFamily != .whoop4,
            BLEManager.shouldPollWhoop5Battery(lastReadAt: lastBatteryReadAt,
-                                              charging: state.charging == true) {
+                                              charging: state.charging == true, background: isOffScreen) {
             p.readValue(for: b)
             lastBatteryReadAt = Date()
         }
@@ -6510,6 +6616,13 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             recordWhoop5BondRefusal(authRefusal: false,
                                     peripheralUUID: peripheral.identifier.uuidString)
         }
+        if !intentionalDisconnect, pausedLinkDrops.linkDropped(pausedAt: liveHRPausedAt, now: Date()) {
+            log("Live HR: \(PausedLinkDropGuard.threshold) links in a row dropped within "
+                + "\(Int(PausedLinkDropGuard.quickDropSeconds)) s of pausing the stream; keeping it on for "
+                + "\(Int(PausedLinkDropGuard.cooldownSeconds / 3600)) h")
+        }
+        liveHRPausedAt = nil       // the next link subscribes from scratch
+        lastLiveHRKeptReason = nil
         didBond = false
         clientHelloWriteAt = nil   // #1635: no hello survives the link that carried it
         whoop5RealtimeArmed = false
@@ -7556,6 +7669,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
 
         switch characteristic.uuid {
         case BLEManager.heartRateChar:
+            // A sample already in flight when the stream was paused: the strap's history holds this second.
+            guard liveHRPausedAt == nil else { break }
             parseStandardHR(bytes)
             // EXPERIMENTAL WHOOP 5.0/MG: there is no confirmed-write bond for a 5/MG strap, so once
             // live HR actually streams over the standard profile we treat the link as established —

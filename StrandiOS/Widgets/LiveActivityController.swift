@@ -239,6 +239,9 @@ final class LiveActivityController {
         model?.live.append(log: AppModel.stamped("Live HR banner: " + line))
     }
 
+    /// The heart-rate banner is on the Lock Screen now, whichever run of the app started it.
+    var isOnLockScreen: Bool { Activity<NOOPActivityAttributes>.activities.contains(where: Self.isShowing) }
+
     /// Still on the Lock Screen and able to take an update: not ended by iOS, the user or NOOP.
     private static func isShowing(_ activity: Activity<NOOPActivityAttributes>) -> Bool {
         listed(activity) == .showing

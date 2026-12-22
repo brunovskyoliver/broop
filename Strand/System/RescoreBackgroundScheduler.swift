@@ -12,6 +12,13 @@ enum RescoreBackgroundScheduler {
 
     @TaskLocal static var hasExtendedProcessingTime = false
     @TaskLocal static var hasExecutionGrant = false
+    /// True inside a pass that started off screen under the short execution budget (`shortBudgetSeconds`).
+    /// Such a pass must not rest: ten seconds of work and a ten-second rest used the whole budget, so the
+    /// recent-night pass (about 16 s of work) was cancelled almost every time and began again on a later
+    /// wake. It cannot reach iOS's CPU limit either, since the budget caps it at 20 s of any 60.
+    /// Not inherited by a detached task: read it before detaching.
+    @TaskLocal static var isShortBudgetPass = false
+    static let shortBudgetSeconds: Double = 20
     /// Scheduling tests can exercise the suspended-app path on macOS without changing global state.
     @TaskLocal static var backgroundStateOverride: Bool? = nil
 
@@ -25,6 +32,13 @@ enum RescoreBackgroundScheduler {
     static let owedKey = "noop.rescoreOwed"
     /// Seconds the last COMPLETED pass took. Only ever written by a pass that reached the end.
     static let lastPassSecondsKey = "noop.rescoreLastPassSeconds"
+    /// When the last full-window pass completed (unix seconds), for `processingEarliestBegin`.
+    static let lastFullPassAtKey = "noop.rescoreLastFullPassAt"
+
+    static var lastFullPassAt: Date? {
+        let at = UserDefaults.standard.double(forKey: lastFullPassAtKey)
+        return at > 0 ? Date(timeIntervalSince1970: at) : nil
+    }
 
     /// Identifies the MOST RECENT debt, so a pass can tell its own from someone else's (#1681).
     ///
@@ -136,6 +150,7 @@ enum RescoreBackgroundScheduler {
         if seconds.isFinite, seconds > 0 {
             UserDefaults.standard.set(seconds, forKey: lastPassSecondsKey)
         }
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastFullPassAtKey)
         return settled
     }
 
@@ -237,8 +252,10 @@ enum RescoreBackgroundScheduler {
     /// limit instead of being killed by it (`RescoreBackgroundPolicy.backgroundRestPerWorkSecond`). `mark` is
     /// the uptime the work since the last rest started at, in nanoseconds. It is left alone until a quantum of
     /// work has built up (`backgroundWorkQuantumSeconds`), so short units run back to back, and it is reset
-    /// after a rest or in the foreground.
-    nonisolated static func paceIfBackgrounded(since mark: inout UInt64) async {
+    /// after a rest or in the foreground. `enabled` is false for a pass bounded by the short execution budget
+    /// (`isShortBudgetPass`).
+    nonisolated static func paceIfBackgrounded(since mark: inout UInt64, enabled: Bool = true) async {
+        guard enabled else { return }
         let workSeconds = Double(DispatchTime.now().uptimeNanoseconds &- mark) / 1_000_000_000
         let background = await MainActor.run { isBackgrounded }
         let rest = RescoreBackgroundPolicy.restSeconds(afterWorkSeconds: workSeconds, isBackground: background)
@@ -264,9 +281,12 @@ enum RescoreBackgroundScheduler {
     /// Expiration cancels the actual worker before releasing the execution assertion.
     private static func withAssertion(log: @escaping (String) -> Void,
                                       work: @escaping @MainActor () async -> Void) async {
+        let startedInBackground = isBackgrounded
         let worker = Task { @MainActor in
             guard !Task.isCancelled else { return }
-            await $hasExecutionGrant.withValue(true) { await work() }
+            await $hasExecutionGrant.withValue(true) {
+                await $isShortBudgetPass.withValue(startedInBackground) { await work() }
+            }
         }
         let assertion = BackgroundAssertion()
         let taskID = UIApplication.shared.beginBackgroundTask(withName: "noop.rescore") {
@@ -288,8 +308,8 @@ enum RescoreBackgroundScheduler {
         }
         // Leave headroom before iOS's expiration callback. This timer only bounds work that
         // started in the background; foreground work remains eligible to finish normally.
-        let budget: Task<Void, Never>? = isBackgrounded ? Task {
-            do { try await Task.sleep(nanoseconds: 20_000_000_000) } catch { return }
+        let budget: Task<Void, Never>? = startedInBackground ? Task {
+            do { try await Task.sleep(nanoseconds: UInt64(shortBudgetSeconds * 1_000_000_000)) } catch { return }
             guard isBackgrounded else { return }
             worker.cancel()
             markRescoreOwed()
@@ -358,6 +378,8 @@ enum RescoreBackgroundScheduler {
         // likely to be wearing the strap continuously.
         request.requiresNetworkConnectivity = false
         request.requiresExternalPower = false
+        request.earliestBeginDate = RescoreBackgroundPolicy.processingEarliestBegin(
+            lastFullPassAt: lastFullPassAt, now: Date())
         do {
             try BGTaskScheduler.shared.submit(request)
         } catch {

@@ -64,9 +64,10 @@ extension IntelligenceEngine {
         let energyCache = (UserDefaults.standard.dictionary(forKey: Repository.energyPassCacheKey) as? [String: String]) ?? [:]
         var nextEnergyCache: [String: String] = [:]
         var paceMark = DispatchTime.now().uptimeNanoseconds
+        let paced = !RescoreBackgroundScheduler.isShortBudgetPass
 
         for day in windowDays {
-            await RescoreBackgroundScheduler.paceIfBackgrounded(since: &paceMark)
+            await RescoreBackgroundScheduler.paceIfBackgrounded(since: &paceMark, enabled: paced)
             guard !Task.isCancelled else { return nil }
             guard let b = Repository.stressDayBounds(day) , b.end > b.start else { continue }
             let priors = Repository.stressPriors(before: day, stored: stored)

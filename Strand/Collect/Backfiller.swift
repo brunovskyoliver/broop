@@ -116,6 +116,9 @@ final class Backfiller {
 
     /// "persisted N rows (M with motion) across K night(s)". Nights are day-keys (ts / 86400).
     private(set) var sessionRowsPersisted = 0
+    /// Newest record time (unix) this session stored. Unlike the store's frontier it never includes live heart
+    /// rate, so it says how far the OFFLOAD has got.
+    private(set) var sessionNewestStoredUnix: Int?
     /// #42: set by `begin` when this session continues an auto-continue burst (#364) that already banked
     /// rows in an earlier session, so a trim=0xFFFFFFFF END here reads as "caught up", not "no history".
     /// Without it the fresh session's `sessionRowsPersisted` is 0 and the scary "charge to 100%" line
@@ -332,6 +335,7 @@ final class Backfiller {
         chunk.removeAll(keepingCapacity: true)
         chunkOpen = true
         sessionRowsPersisted = 0
+        sessionNewestStoredUnix = nil
         sessionRrOffered = 0
         sessionRrInserted = 0
         sessionRrSumMs = 0
@@ -900,6 +904,9 @@ final class Backfiller {
             // "persisted N rows (M with motion) across K night(s)" — the win-rate signal a log never had.
             let tally = Backfiller.chunkTally(counts: counts, timestamps: decoded.gravity.map(\.ts) + decoded.hr.map(\.ts))
             sessionRowsPersisted += tally.rows
+            if tally.rows > 0, let newest = (decoded.hr.map(\.ts) + decoded.gravity.map(\.ts)).max() {
+                sessionNewestStoredUnix = max(sessionNewestStoredUnix ?? newest, newest)
+            }
             // #1008/#1118 census accumulation (pre-storage `offered` vs post-key `inserted`).
             sessionRrOffered += rrCensus.intervals
             sessionRrInserted += counts.rr

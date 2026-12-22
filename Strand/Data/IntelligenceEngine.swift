@@ -814,7 +814,8 @@ final class IntelligenceEngine: ObservableObject {
             if maxDays > 3, force, RescoreBackgroundScheduler.isBackgrounded,
                !RescoreBackgroundScheduler.hasExtendedProcessingTime {
                 let last = UserDefaults.standard.double(forKey: "noop.recentAnalysisAttempt")
-                if Date().timeIntervalSince1970 - last >= 300 {
+                if RescoreBackgroundPolicy.recentPassMayStart(
+                    secondsSinceLastAttempt: last > 0 ? Date().timeIntervalSince1970 - last : nil) {
                     UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "noop.recentAnalysisAttempt")
                     await RescoreBackgroundScheduler.run(isBackground: false, log: { [weak self] in self?.diagnosticSink?($0, nil) }) {
                         await self.analyzeRecentPass(maxDays: min(3, maxDays), force: force,
@@ -1267,6 +1268,8 @@ final class IntelligenceEngine: ObservableObject {
             dayCacheConfigDropped = true
         }
         let inDayScanCache = dayScanCache
+        // Read here: the detached loop below does not inherit task-local values.
+        let paced = !RescoreBackgroundScheduler.isShortBudgetPass
 
         // Confirmed windows enter detection selection and physiology before daily aggregation.
         let editedRows = await repo.selfHealEditedStages(
@@ -1338,7 +1341,7 @@ final class IntelligenceEngine: ObservableObject {
             var paceMark = DispatchTime.now().uptimeNanoseconds
             for offset in 0..<analysisDays.count {
                 if Task.isCancelled { break }
-                if offset > 0 { await RescoreBackgroundScheduler.paceIfBackgrounded(since: &paceMark) }
+                if offset > 0 { await RescoreBackgroundScheduler.paceIfBackgrounded(since: &paceMark, enabled: paced) }
                 let entry = analysisDays[analysisDays.count - 1 - offset]
                 guard let calendarDay = dayWindows.window(of: entry.date) else { continue }
                 let dayStart = Int(calendarDay.start.timeIntervalSince1970)
@@ -2414,7 +2417,7 @@ final class IntelligenceEngine: ObservableObject {
 
         var paceMark = DispatchTime.now().uptimeNanoseconds
         for night in scoredNights {
-            await RescoreBackgroundScheduler.paceIfBackgrounded(since: &paceMark)
+            await RescoreBackgroundScheduler.paceIfBackgrounded(since: &paceMark, enabled: paced)
             // #299: scope the edits to THIS day before folding. A userEdited row / hand-logged nap belongs
             // to exactly ONE day — the day its night ENDS on, matching the daily's end-day bucket. `endTs`
             // is stable under a bedtime edit (only the onset/`startTsAdjusted` moves), so end-day is the
@@ -3328,6 +3331,7 @@ final class IntelligenceEngine: ObservableObject {
         // New-data debt does not invalidate the repair writes that just succeeded (#2606).
         // Cancellation and persistence failures still leave the repair flags unset.
         if !Task.isCancelled { onPersisted?() }
+        passCompletions += 1
     }
 
     /// UserDefaults key for the #836 idle-tick gate: the complete raw-analysis fingerprint the last completed
@@ -3338,6 +3342,8 @@ final class IntelligenceEngine: ObservableObject {
     /// Counts completed recent-night (non-settling) passes, so `analyzeRecent` can tell whether the one it
     /// just ran finished or was cancelled by its execution grant.
     private var recentPassCompletions = 0
+    /// Counts every completed pass, recent or full, so a caller can tell "scored something" from "throttled".
+    private(set) var passCompletions = 0
 
     /// CAPTURE-B (#814/#799): build the universal `dayOwner …` self-diagnostic line VERBATIM (the Test
     /// Centre export parser depends on this exact shape). `readId` is the owner this day was read+scored

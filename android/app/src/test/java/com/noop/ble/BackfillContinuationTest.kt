@@ -513,6 +513,31 @@ class BackfillContinuationTest {
         )
     }
 
+    // ---- chasing the tail of an offload ----
+
+    private fun continuesAfter(sessionNewestTs: Long?) = WhoopBleClient.shouldAutoContinue(
+        stillConnected = true,
+        strapNewestTs = null,            // a 5/MG reports no newest record
+        ourFrontierTs = wallNow,         // live heart rate keeps the store's frontier at now
+        wallNowUnix = wallNow,
+        lastTrimAdvanced = true,
+        consecutiveCount = 0,
+        persistedSensorRows = true,
+        sessionNewestTs = sessionNewestTs,
+    )
+
+    /** A session that stored records up to the present has nothing older left. Twin of the Swift
+     *  `testASessionThatReachedNowDoesNotReKick` / `testABacklogStillDrainsBackToBack`. */
+    @Test
+    fun sessionThatReachedNow_doesNotReKick() {
+        assertFalse(continuesAfter(wallNow - 5L))
+        assertFalse(continuesAfter(wallNow - 300L))
+        assertTrue(continuesAfter(wallNow - 301L))
+        assertTrue(continuesAfter(wallNow - 8L * 3600L))
+        assertTrue(continuesAfter(null))
+        assertTrue(continuesAfter(wallNow + 3600L))
+    }
+
     // ---- #1598 clock-correlation family gate ----
 
     /**

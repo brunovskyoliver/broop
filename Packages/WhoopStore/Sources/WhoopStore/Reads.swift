@@ -474,7 +474,9 @@ extension WhoopStore {
                 unlabelledAliasOfWhoop5: unlabelledAliasOfWhoop5)
             // One transport for the complete requested interval. Legacy WHOOP 5 rows mix units and
             // origins, so they remain stored but cannot be converted or spliced into a scored beat train.
-            // This subquery uses the SAME time/suspect predicates as the outer read, before LIMIT.
+            // This subquery uses the SAME time/suspect predicates as the outer read, before LIMIT. It asks only
+            // whether a historical beat exists, so it stops at the first one; the MIN it replaced walked, and so
+            // unpacked, every sealed hour of the window a second time.
             // A WHOOP 4 has labelled type-47 history, type-40 realtime, standard-BLE, and legacy
             // unlabelled rows. Choose one source per UTC hour in provenance order, so overlapping live
             // transports are never merged and partial history takes precedence only where it exists.
@@ -491,9 +493,10 @@ extension WhoopStore {
                 }
             }
             let whoop5SourcePredicate = """
-                srcChannel = (SELECT MIN(srcChannel) FROM \(RawStream.rr.union) AS rrInterval
-                    WHERE deviceId = :d AND ts >= :f AND ts <= :t AND srcChannel IN \(Self.scorableWhoop5Channels)
+                srcChannel = (CASE WHEN EXISTS (SELECT 1 FROM \(RawStream.rr.union) AS rrInterval
+                    WHERE deviceId = :d AND ts >= :f AND ts <= :t AND srcChannel = \(RRSourceChannel.whoop5Historical.rawValue)
                     AND (tsSuspect IS NULL OR tsSuspect <> 1))
+                    THEN \(RRSourceChannel.whoop5Historical.rawValue) ELSE \(RRSourceChannel.whoop5Standard.rawValue) END)
                 """
             // The WHOOP 4 source decision is per UTC hour. Materialize one choice per hour, then join
             // that small result to the requested beats. Counting the same hour from every beat made

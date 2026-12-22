@@ -88,7 +88,7 @@ struct StrandiOSApp: App {
         SyncStallReminder.shared.attach(
             to: model.live,
             expectsSync: { [weak model] in model?.ble.expectsBackgroundSync == true },
-            syncInterval: { [weak model] in model?.ble.backgroundSyncInterval ?? 300 })
+            syncInterval: { [weak model] in model?.ble.stallReminderInterval ?? 45 * 60 })
         model.ble.onBackgroundSyncPolicyChanged = { [weak model] in
             guard let model else { return }
             SyncStallReminder.shared.refresh()
@@ -157,6 +157,11 @@ struct StrandiOSApp: App {
         let liveActivity = LiveActivityController()
         liveActivity.follow(model, standsAside: { [weak liftActivity] in liftActivity?.isShowing == true })
         _liveActivity = State(initialValue: liveActivity)
+        model.shellLiveHRConsumer = { [weak liftSession, weak liveActivity] in
+            if liftSession?.isActive == true { return "Lift Log session running" }
+            if liveActivity?.isOnLockScreen == true { return "Lock Screen heart-rate banner is showing" }
+            return nil
+        }
         // A gym session keeps ONE banner on the Lock Screen, its own — as the live-HR banner already
         // stands aside for it. A sync started in the foreground mid-session starts no sync banner.
         // Held back only for a gym banner that will actually show: with its switch off, a session leaves the
@@ -320,7 +325,10 @@ struct StrandiOSApp: App {
                 // a stage, typed numbers, a rest's end — and the heart rate above; the controller decides
                 // what is worth pushing, and the banner's clocks tick on their own. A strap step is pushed
                 // at once, with its light-up alert, below.
-                .onReceive(liftSession.changesSettled) { _ in pushLiftActivity() }
+                .onReceive(liftSession.changesSettled) { _ in
+                    pushLiftActivity()
+                    model.ble.reconcileLiveHR()
+                }
                 // A strap double-tap lights the Lock Screen on the step it took.
                 .onReceive(liftSession.strapStepTaken) { _ in pushLiftActivity(alert: true) }
                 // #911/#759: republish the Home/Lock-Screen widget whenever the dashboard caches actually
@@ -432,7 +440,10 @@ struct StrandiOSApp: App {
                 // showing stale numbers for the entire re-score every time the app is
                 // opened, which is a worse regression than the bug being fixed. `analyzeRecent`
                 // serialises itself, so overlapping with the sync this foreground also kicks off is safe.
-                Task { await model.runDeferredRescoreIfOwed() }
+                Task {
+                    await model.runDeferredRescoreIfOwed()
+                    await model.refreshV5SignalsIfOwed()
+                }
                 Task {
                     health.refreshAuthIfPreviouslyGranted()
                     HealthWritebackBackgroundScheduler.updateSchedule(

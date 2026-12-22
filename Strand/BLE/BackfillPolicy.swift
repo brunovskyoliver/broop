@@ -23,6 +23,11 @@ enum BackfillPolicy {
     // moves a smaller batch; the empty backoff below still quiets a caught-up or off-wrist strap.
     static let periodicFloorSeconds: TimeInterval = 300   // 5 min
     static let interruptedRetrySeconds: TimeInterval = 15
+    /// The least time between automatic offloads while the app is off screen. Each one wakes the app, holds
+    /// the link and makes new rows for the next re-score to read, and nobody is looking at the result: at the
+    /// 90 s event floor and 5 min periodic floor one phone ran 515 sessions in 15 h. The strap banks to flash
+    /// meanwhile, so this only makes the batches larger. WHOOP's own periodic cadence.
+    static let backgroundFloorSeconds: TimeInterval = 15 * 60
     static let eventFloorSeconds: TimeInterval = 90       // absorbs reconnect-flaps / event bursts
     static let emptyBackoffThreshold = 3                  // empties before the floor starts stretching
     static let maxEmptyBackoff: Double = 4                // cap → ~6-min event / 20-min periodic floor
@@ -35,7 +40,9 @@ enum BackfillPolicy {
     /// Past the threshold the AUTOMATIC triggers (.periodic/.strap) stretch their floor — each further
     /// empty doubles it, capped — so an off-wrist / not-banking strap that still emits EVENT packets
     /// every 90s isn't re-offloaded console-only every 90s, draining its battery and ours (#77/#120/#216).
-    /// `.manual`/`.connect`/`.foreground` never back off, and the first real record resets the streak,
+    /// `backgroundFloor` (0 on screen) is a lower bound on every automatic trigger except a retry of an
+    /// interrupted attempt, which still has to finish the batch it started.
+    /// `.manual`/`.connect`/`.foreground` never back off on an empty streak, and the first real record resets the streak,
     /// so baseline cadence resumes instantly — a user- or connection-driven sync is never delayed.
     ///
     /// `clockUntrusted` = the strap's own RTC currently reads future-dated (#928: `BackfillContinuation
@@ -51,7 +58,8 @@ enum BackfillPolicy {
     static func shouldRun(trigger: BackfillTrigger, now: TimeInterval,
                           lastBackfillAt: TimeInterval?, emptyStreak: Int = 0,
                           clockUntrusted: Bool = false, interrupted: Bool = false,
-                          notificationFloor: TimeInterval = periodicFloorSeconds) -> Bool {
+                          notificationFloor: TimeInterval = periodicFloorSeconds,
+                          backgroundFloor: TimeInterval = 0) -> Bool {
         guard let last = lastBackfillAt else { return true }
         let elapsed = now - last
         let backoff: Double = emptyStreak >= emptyBackoffThreshold
@@ -61,8 +69,10 @@ enum BackfillPolicy {
         // .manual (user-tapped) and .autoContinue (#364 expedited backlog drain) always run — both are
         // deliberately un-floored; .autoContinue's runaway protection lives in BLEManager's cap, not here.
         case .manual, .autoContinue: return true
-        case .connect, .foreground:
+        case .foreground:
             return elapsed >= (interrupted ? interruptedRetrySeconds : eventFloorSeconds)
+        case .connect:
+            return elapsed >= (interrupted ? interruptedRetrySeconds : max(eventFloorSeconds, backgroundFloor))
         // #160: a future-dated-clock strap's recurring automatic offloads are near-useless (#1012 won't
         // trust the range) but each holds the link ~60s and starves the WHOOP4 realtime-HR re-arm, so skip
         // them entirely — not just stretch the floor. The .connect pass above still re-checks the clock.
@@ -71,10 +81,10 @@ enum BackfillPolicy {
             // A transport interruption can resume on the next BLE wake. A completed or timed-out
             // pass keeps the ordinary adaptive cadence and empty-offload protections.
             let floor = interrupted ? interruptedRetrySeconds
-                : max(periodicFloorSeconds * backoff, notificationFloor)
+                : max(periodicFloorSeconds * backoff, notificationFloor, backgroundFloor)
             return elapsed >= floor
-        case .strap:                 return !clockUntrusted && elapsed >= eventFloorSeconds * backoff
-        case .periodic:              return !clockUntrusted && elapsed >= periodicFloorSeconds * backoff
+        case .strap:                 return !clockUntrusted && elapsed >= max(eventFloorSeconds * backoff, backgroundFloor)
+        case .periodic:              return !clockUntrusted && elapsed >= max(periodicFloorSeconds * backoff, backgroundFloor)
         }
     }
 }

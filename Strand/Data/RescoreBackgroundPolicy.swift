@@ -137,4 +137,30 @@ enum RescoreBackgroundPolicy {
     /// settles, and a foregrounded pass is never spaced. Widened to 60 minutes after a phone log showed
     /// 62 of 82 background passes in 19.5 h spending their whole 20 s budget without finishing.
     static let backgroundSpacingSeconds: Double = 60 * 60
+
+    /// Whether the short recent-night pass may start on a backgrounded wake.
+    ///
+    /// It used to have its own 5-minute limit and skip `backgroundSpacingSeconds`, so it started after every
+    /// offload the 15-minute post-offload throttle let through. Each start cost a 20 s execution grant,
+    /// finished or not. `secondsSinceLastAttempt` is nil when none is recorded; a negative value is a clock
+    /// that was set back, not a recent attempt.
+    static func recentPassMayStart(secondsSinceLastAttempt: Double?) -> Bool {
+        guard let since = secondsSinceLastAttempt, since >= 0 else { return true }
+        return since >= backgroundSpacingSeconds
+    }
+
+    /// The least time from one completed full-window pass to the next one iOS may grant in the background.
+    ///
+    /// Every stored offload chunk records a debt, so on a connected strap one is always outstanding and the
+    /// processing task re-armed itself without a pause: a full window about every half hour, to reproduce
+    /// older nights that had not changed. The recent nights have their own hourly pass, and opening the app
+    /// still settles the debt at once.
+    static let fullPassSpacingSeconds: Double = 4 * 60 * 60
+
+    /// When the processing request may begin; nil means as soon as iOS likes.
+    static func processingEarliestBegin(lastFullPassAt: Date?, now: Date) -> Date? {
+        guard let last = lastFullPassAt, last <= now else { return nil }
+        let due = last.addingTimeInterval(fullPassSpacingSeconds)
+        return due > now ? due : nil
+    }
 }

@@ -192,6 +192,11 @@ class Backfiller(
     var sessionRowsPersisted = 0
         private set
 
+    /** Newest record time (unix) this session stored. Unlike the store's frontier it never includes live heart
+     *  rate, so it says how far the OFFLOAD has got. Mirrors the Swift Backfiller. */
+    var sessionNewestStoredUnix: Long? = null
+        private set
+
     /** #1008/#1118 PRE-STORAGE R-R census, accumulated across the session. Twin of the Swift fields.
      *  `offered` is what the decoder handed over; `inserted` is what survived the store's conflict key.
      *  The per-second histogram sums per chunk (a second split across chunks counts in both — an edge
@@ -359,6 +364,7 @@ class Backfiller(
         this.continuedAfterRows = continuedAfterRows
         isBackfilling = true
         sessionRowsPersisted = 0
+        sessionNewestStoredUnix = null
         sessionPpgWindows = 0
         sessionPpgWithBase = 0
         sessionPpgSaturated = 0
@@ -727,6 +733,10 @@ class Backfiller(
                     android.util.Log.i("BroopSync", "history transaction committed new sensor rows")
                 }
                 sessionRowsPersisted += rows
+                if (rows > 0) {
+                    (decoded.gravity.asSequence().map { it.ts } + decoded.hr.asSequence().map { it.ts }).maxOrNull()
+                        ?.let { sessionNewestStoredUnix = maxOf(sessionNewestStoredUnix ?: it, it) }
+                }
                 // #2019: the v26 optical census, folded per chunk. Counted on what the DECODER produced
                 // rather than on what the store kept, because an un-reconstructable window is a decode
                 // fact: the base is either on the wire or it is not.

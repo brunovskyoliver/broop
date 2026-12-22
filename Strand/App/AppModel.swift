@@ -198,6 +198,7 @@ final class AppModel: ObservableObject {
     @Published var cycleCurve: [Double] = []
     /// Body-clock phase estimate (circadian). nil until a usable activity profile exists.
     @Published var circadianPhase: CircadianEngine.PhaseEstimate?
+    private var v5SignalsOwed = false
     @Published var sleepTiming: SleepTiming?
     /// Tonight's sleep plan (SleepPlanner): the ONE bedtime the Sleep tab, the caffeine cutoff and the
     /// wind-down reminder all read. Rebuilt by `refreshTonightPlan()`; nil until the first build.
@@ -379,6 +380,12 @@ final class AppModel: ObservableObject {
                 charging: self.live.charging,
                 enabled: self.behavior.batteryAlerts && self.behavior.batteryPredictiveAlerts)
         }
+        // Features that need live heart rate with the app off screen; without one the stream pauses there.
+        ble.liveHRConsumer = { [weak self] in self?.liveHRConsumerName }
+        // A workout can start from a shortcut with the app off screen and the stream paused. `receive(on:)`
+        // because the sink runs in willSet, before `activeWorkout` holds the new value.
+        $activeWorkout.map { $0 != nil }.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.ble.reconcileLiveHR() }.store(in: &hrCancellables)
         // HR-zone haptic coaching watches the smoothed bpm.
         $bpm.sink { [weak self] hr in self?.coachZone(hr) }.store(in: &hrCancellables)
         // Illness/strain early-warning recomputes when the daily history changes.
@@ -547,7 +554,7 @@ final class AppModel: ObservableObject {
                 await self.intelligence.analyzeRecent(force: false)
                 // v5: recompute the skin-temp suite snapshots (cycle phase + body clock) from the
                 // freshly-scored history so the Health hub cards read a ready result.
-                await self.refreshV5Signals()
+                await self.refreshV5SignalsWhenVisible()
                 // #836 battery: 30-min BACKSTOP cadence (twin of Android ANALYZE_INTERVAL_MS). The
                 // `force: false` gate above can't skip while the strap streams live HR — the fingerprint
                 // advances every second — so this re-scored the whole 21-day window every 15 min even though
@@ -812,6 +819,19 @@ final class AppModel: ObservableObject {
     /// only the analysis waits, and a call inside the interval schedules ONE trailing pass so nothing banked
     /// is left unscored. The first offload after a quiet spell (a morning sync) is analysed immediately.
     private static let minBackfillAnalysisInterval: TimeInterval = 15 * 60
+
+    /// App-shell features that need live heart rate off screen (the Lift Log session, the Lock Screen heart-rate
+    /// banner), by name. Set by `StrandiOSApp`, which owns them.
+    var shellLiveHRConsumer: (() -> String?)?
+
+    /// The first feature that needs live heart rate while the app is off screen, for `BackgroundLiveHRPolicy`.
+    var liveHRConsumerName: String? {
+        if activeWorkout != nil { return "workout running" }
+        if behavior.zoneCoaching { return "heart-rate zone coaching is on" }
+        if BiofeedbackPrefs.stressConfig().enabled { return "stress check-ins are on" }
+        if UserDefaults.standard.bool(forKey: HrBroadcaster.defaultsKey) { return "heart-rate broadcast is on" }
+        return shellLiveHRConsumer?()
+    }
     private var lastBackfillAnalysisAt: Date?
     private var trailingBackfillAnalysis: Task<Void, Never>?
 
@@ -857,8 +877,16 @@ final class AppModel: ObservableObject {
         // the #1538 report while never producing a score. Decide first whether this pass can finish here,
         // and hand it to a background-processing task when it cannot. A no-op on macOS, and on iOS a
         // foreground pass is never deferred.
+        let passesBefore = intelligence.passCompletions
         await intelligence.analyzeRecent(skipIfUnchanged: true)
-        await refreshV5Signals()
+        await refreshV5SignalsWhenVisible()
+        // Off screen most calls are held back by the re-score spacing. Nothing below has anything new to publish
+        // then, and each step re-reads history to find that out. Apple Health still gets the raw samples, on its
+        // own hourly throttle.
+        if RescoreBackgroundScheduler.isBackgrounded, intelligence.passCompletions == passesBefore {
+            await healthWriteBack?(false)
+            return
+        }
         // #980: a strap backfill routinely completes while the app is BACKGROUNDED (it runs as a
         // bluetooth-central, so it stays alive to receive the offload). The only other widget-publish
         // sites are gated on scenePhase == .active, so a background sync would rescore today's data but
@@ -2296,9 +2324,22 @@ final class AppModel: ObservableObject {
     /// Called from the analytics pass and when the cycle opt-in flips. Honest-nil throughout: cycle is
     /// nil unless opted in; circadian is nil unless a usable activity profile exists.
     func refreshV5Signals() async {
+        v5SignalsOwed = false
         await computeCyclePhase()
         await computeCircadianPhase()
         await computeSleepTiming()
+    }
+
+    /// `refreshV5Signals` only feeds screens, and the body-clock fit reads 14 days of heart rate. Off screen it is
+    /// noted instead of run, and `refreshV5SignalsIfOwed` settles it when the app is opened.
+    private func refreshV5SignalsWhenVisible() async {
+        guard !RescoreBackgroundScheduler.isBackgrounded else { v5SignalsOwed = true; return }
+        await refreshV5Signals()
+    }
+
+    func refreshV5SignalsIfOwed() async {
+        guard v5SignalsOwed else { return }
+        await refreshV5Signals()
     }
 
     /// Cycle-phase awareness from the nightly skin-temperature shift (+ luteal RHR rise / HRV drop). Each
