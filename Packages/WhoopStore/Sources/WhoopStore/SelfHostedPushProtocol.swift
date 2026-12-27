@@ -9,7 +9,7 @@ public enum SelfHostedPushProtocol {
 
     public static let version = "1.0"
     /// Today and the 13 local days before it.
-    public static let windowDays = 14
+    public static let replacedDays = 14
     /// A snapshot over either bound fails before the first request instead of being cut short: a window is
     /// authoritative, so a row left out of it reads as a deletion.
     public static let maxWindowRecords = 1_000
@@ -79,7 +79,7 @@ public enum SelfHostedPushProtocol {
             calendar.timeZone = timeZone
             let today = calendar.startOfDay(for: now)
             // Days through the calendar, never multiples of 86,400: a window can hold a 23 h or a 25 h day.
-            let from = calendar.date(byAdding: .day, value: 1 - SelfHostedPushProtocol.windowDays, to: today)!
+            let from = calendar.date(byAdding: .day, value: 1 - SelfHostedPushProtocol.replacedDays, to: today)!
             let end = calendar.date(byAdding: .day, value: 1, to: today)!
             func key(_ d: Date) -> String {
                 let c = calendar.dateComponents([.year, .month, .day], from: d)
