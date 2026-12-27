@@ -59,6 +59,8 @@ cd android && ./gradlew testFullDebugUnitTest              # --tests "com.noop.â
 cd android && ./gradlew compileFullDebugKotlin             # whole app module
 Tools/ios.sh build                                         # prints the .app path
 Tools/ios.sh test                                          # needs Xcode 27 and an iOS 27 simulator
+IOS_DEVICE=<name or UDID> Tools/ios.sh device              # fast signed build, installed on that iPhone
+Tools/test-packages.sh                                     # every Swift package; add names to limit it
 ```
 
 - After a branch switch, add `--no-build-cache --rerun-tasks` to Gradle. It can serve stale generated sources.
