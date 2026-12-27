@@ -451,7 +451,6 @@ fun TestCentreScreen(vm: AppViewModel, onOpenGroundTruthCollector: () -> Unit = 
 
         // --- Section 3: Export and auto-export ---
         ExportCard(
-            vm = vm,
             onReport = {
                 // Launched (#1002): buildPending is now suspend (storage probe reads the store).
                 scope.launch { pendingReport = buildPending(context, MASTER_REPORT_MODE, vm.ble.exportLogText(), vm) }
@@ -993,7 +992,7 @@ private fun DiagnosticToolsCard(vm: AppViewModel) {
 
 @Composable
 @Suppress("UNUSED_PARAMETER")
-private fun ExportCard(vm: AppViewModel, onReport: () -> Unit) {
+private fun ExportCard(onReport: () -> Unit) {
     val context = LocalContext.current
     val settings = remember { DebugExportSettings.from(context) }
     var enabled by remember { mutableStateOf(settings.enabled) }

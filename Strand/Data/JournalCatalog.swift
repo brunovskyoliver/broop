@@ -122,27 +122,6 @@ final class JournalCatalogStore: ObservableObject {
 
     // MARK: - Legacy-shape accessors (kept so existing call sites keep working)
 
-    /// The user's custom question canonicals (v1 API shape). Derived from the v2 items.
-    var customQuestions: [String] {
-        get { items.filter { $0.custom }.sorted { $0.sortIndex < $1.sortIndex }.map(\.canonical) }
-        set {
-            // Append any new customs as `.bool`/`.other` items; drop customs no longer present.
-            let keys = Set(newValue.map { Self.norm($0) })
-            items.removeAll { $0.custom && !keys.contains(Self.norm($0.canonical)) }
-            let existing = Set(items.map { Self.norm($0.canonical) })
-            var next = nextSortIndex()
-            for q in newValue {
-                let key = Self.norm(q)
-                let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !t.isEmpty, !existing.contains(key) else { continue }
-                items.append(JournalCatalogItem(canonical: t, displayName: nil, kind: .bool,
-                                                group: .other, sortIndex: next,
-                                                hidden: false, custom: true))
-                next += 1
-            }
-        }
-    }
-
     /// The user's hidden question canonicals (v1 API shape). Derived from the v2 items.
     var hiddenQuestions: [String] {
         items.filter { $0.hidden }.map(\.canonical)

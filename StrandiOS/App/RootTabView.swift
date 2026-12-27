@@ -56,7 +56,7 @@ struct RootTabView: View {
         // The platform tab bar is intentionally left fully native. iOS 26 supplies Liquid Glass and
         // its dynamic interaction with scrolling content automatically.
         TabView(selection: tabSelection) {
-            tab(BroopHomeView(onOpenHealth: { selectedTab = .health }), "Home", "house", .home)
+            tab(BroopHomeView(), "Home", "house", .home)
             tab(BroopHealthView(), "Health", "heart", .health)
             tab(BroopMoreView(), "More", "line.3.horizontal", .more)
         }

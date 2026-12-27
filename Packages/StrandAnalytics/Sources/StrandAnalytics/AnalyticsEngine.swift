@@ -937,9 +937,6 @@ public enum AnalyticsEngine {
             return perSession.isEmpty ? nil : HRVAnalyzer.median(perSession)
         }()
 
-        let sleepStart = matched.map { $0.start }.min()
-        let sleepEnd = matched.map { $0.end }.max()
-
         // ── Skin-temperature deviation (offline) ──────────────────────────────
         // Computed BEFORE recovery so Charge can fold it in. Wear-gated in-bed mean
         // (baseline-independent, harvested every pass) + the deviation against the
@@ -1180,7 +1177,6 @@ public enum AnalyticsEngine {
             // meant and is independent of how the physiology set is chosen. Byte-identical twin of Kotlin
             // `AnalyticsEngine`'s `sleepHrOnly = if (matched.isEmpty()) null else matched.all { it.hrOnly }`.
             sleepHrOnly: matched.isEmpty ? nil : matched.allSatisfy { $0.hrOnly })
-        _ = sleepStart; _ = sleepEnd  // available for callers wiring sleep_start/end columns
 
         // ── Cache rows ────────────────────────────────────────────────────────
         let cachedSleep = matched.map { s in

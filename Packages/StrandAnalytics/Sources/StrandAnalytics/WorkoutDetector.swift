@@ -829,9 +829,8 @@ public enum WorkoutDetector {
             if core.isEmpty { f.droppedNoHR += 1; continue }
 
             var zonePct: [Int: Double] = [:]
-            var avgHRR: Double? = nil
             if let m = effMaxHR, m > restHR {
-                (zonePct, avgHRR) = boutIntensity(core, restingHR: restHR, maxHR: m)
+                zonePct = boutIntensity(core, restingHR: restHR, maxHR: m).0
             }
 
             // Intensity qualification: require ≥ MIN_INTENSITY_Z2PLUS in zone 2+.

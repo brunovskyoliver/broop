@@ -27,7 +27,6 @@ class SchemaTests(unittest.TestCase):
     def test_schema_is_idempotent(self):
         c = _conn(self)
         df.apply_schema(c)  # second apply must not raise
-        self.assertTrue(True)
 
     def test_feat_ppg_has_burst_index_column(self):
         # PR#553: the raw per-burst counter column ships on a fresh feat_ppg.

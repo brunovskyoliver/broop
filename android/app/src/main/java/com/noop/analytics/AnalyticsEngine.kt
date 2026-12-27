@@ -788,10 +788,6 @@ object AnalyticsEngine {
             }
         }
 
-        // sleepStart/sleepEnd available for callers wiring sleep_start/end columns.
-        @Suppress("UNUSED_VARIABLE") val sleepStart = matched.minOfOrNull { it.start }
-        @Suppress("UNUSED_VARIABLE") val sleepEnd = matched.maxOfOrNull { it.end }
-
         // ── Skin-temperature deviation (offline) ──────────────────────────────
         // Wear-gated in-bed mean (baseline-independent, harvested every pass) + the deviation against
         // the personal baseline. In pass 1 baselines.skinTemp is null so the deviation is null and the

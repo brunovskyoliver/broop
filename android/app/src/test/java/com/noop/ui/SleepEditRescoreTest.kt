@@ -97,7 +97,6 @@ class SleepEditRescoreTest {
             analyzeRecent = { throw RuntimeException("scoring blew up") },
         )
         // Reaching here without throwing IS the assertion.
-        assertTrue(true)
     }
 
     @Test

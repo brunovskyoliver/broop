@@ -18,10 +18,6 @@ struct BroopHomeView: View {
     @AppStorage(UnitPrefs.effortScaleKey) private var effortScaleRaw = ""
     @AppStorage(DayCycleMode.storageKey) private var dayCycleModeRaw = DayCycleMode.sleepOnset.rawValue
 
-    /// Switches the shell to the Health tab. Kept for the shell's call site; the Health Monitor tile now
-    /// pushes the Health Monitor screen, as WHOOP's does.
-    let onOpenHealth: () -> Void
-
     @State private var showOutlook = false
     /// Add Activity and Start Activity open the same form and flow as the "+" menu, not a list.
     @State private var addingActivity = false

@@ -59,7 +59,6 @@ class StrapClockAttributionTest {
     /** It must not collide with the legacy global key, or the fix would overwrite what it falls back to. */
     @Test
     fun `the per-device key is distinct from the legacy global`() {
-        assertEquals("strap.newestRecordTs", "strap.newestRecordTs")
         assertEquals(false, strapClockPrefKey("aa:bb:cc") == "strap.newestRecordTs")
     }
 }

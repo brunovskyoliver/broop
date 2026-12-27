@@ -425,7 +425,7 @@ fun CompareScreen(vm: AppViewModel) {
             val needsLoad = !fullSeries.containsKey(metric.id) ||
                 (pick != null && fullSeries[metric.id].isNullOrEmpty())
             if (needsLoad) {
-                fullSeries[metric.id] = loadFullSeries(vm, metric, days)
+                fullSeries[metric.id] = loadFullSeries(vm, metric)
             }
         }
         loadedOnce = true
@@ -595,7 +595,6 @@ fun CompareScreen(vm: AppViewModel) {
 private suspend fun loadFullSeries(
     vm: AppViewModel,
     metric: CompareMetric,
-    @Suppress("UNUSED_PARAMETER") cachedDays: List<DailyMetric>,
 ): List<Pair<String, Double>> {
     // Wide window covering all of history (the macOS days = 4000 default).
     val to = todayDay(1)

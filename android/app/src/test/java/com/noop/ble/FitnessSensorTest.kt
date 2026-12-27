@@ -3,7 +3,6 @@ package com.noop.ble
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -360,6 +359,5 @@ class FitnessSensorTest {
             FitnessSensor.decode("2A63", pack(le16(0), le16(0)))?.kind,
         )
         assertNull(FitnessSensor.decode("1234", bytes(0x00, 0x00)))
-        assertTrue(true)
     }
 }
