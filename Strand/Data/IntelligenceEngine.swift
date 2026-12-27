@@ -861,6 +861,8 @@ final class IntelligenceEngine: ObservableObject {
         // per-day detection cache keeps a quiet tick from re-detecting unchanged days.
         guard !Task.isCancelled else { return }
         await WorkoutDetectedNotifier.onAnalysisPass(repository: repo)
+        // After the auto-save, so a workout it just saved goes out too. Does nothing until configured, never waits.
+        SelfHostedPush.shared.onAnalysisPass(repository: repo)
     }
 
     private func analyzeRecentPass(maxDays: Int, force: Bool, skipIfUnchanged: Bool,

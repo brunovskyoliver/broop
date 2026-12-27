@@ -20,7 +20,7 @@ enum BroopScreen: Hashable, Identifiable {
     // Insights
     case journal, insightsHub, intelligence, fusedRecord, coach, alarms
     // Account
-    case settings, devices, appleHealth, miBand, dataSources, backupSync, shortcutsExport
+    case settings, devices, appleHealth, miBand, dataSources, backupSync, shortcutsExport, selfHostedPush
     case noopLimitations, automations, siriShortcuts, powerSaving, testCentre
 
     var id: Self { self }
@@ -75,7 +75,7 @@ struct BroopScreenView: View {
             BroopHealthScreens(screen: screen)
         case .journal, .insightsHub, .intelligence, .fusedRecord, .coach, .alarms:
             BroopInsightsScreens(screen: screen)
-        case .settings, .devices, .appleHealth, .miBand, .dataSources, .backupSync, .shortcutsExport,
+        case .settings, .devices, .appleHealth, .miBand, .dataSources, .backupSync, .shortcutsExport, .selfHostedPush,
              .noopLimitations, .automations, .siriShortcuts, .powerSaving, .testCentre:
             BroopAccountScreens(screen: screen)
         }
