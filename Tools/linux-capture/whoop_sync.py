@@ -253,6 +253,16 @@ class WhoopDB:
             "FROM devices d ORDER BY d.id").fetchall()
 
     def commit_chunk(self, did, frames, trim, complete):
+        # Roll back on failure. A half-written chunk would otherwise stay in an open transaction and keep
+        # the write lock while the batch waits to be retried.
+        try:
+            self._write_chunk(did, frames, trim, complete)
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def _write_chunk(self, did, frames, trim, complete):
         cur = self.db.cursor()
         if frames:
             cur.executemany("INSERT OR IGNORE INTO frames(device_id,recv_ms,char,inner_type,unix,hr,hex) "
@@ -269,7 +279,6 @@ class WhoopDB:
         for k, v in sets.items():
             cur.execute("INSERT INTO sync_state(device_id,k,v) VALUES(?,?,?) "
                         "ON CONFLICT(device_id,k) DO UPDATE SET v=excluded.v", (did, k, v))
-        self.db.commit()
 
     def state(self, did):
         return dict(self.db.execute("SELECT k,v FROM sync_state WHERE device_id=?", (did,)).fetchall())
@@ -323,6 +332,9 @@ class WhoopDB:
 
 # --- sync session ---------------------------------------------------------------------------------
 
+COMMIT_RETRY_S = 1.0      # wait between attempts to store a batch SQLite refused
+
+
 class Sync:
     def __init__(self, db, did, fam):
         self.db, self.device_id, self.fam = db, did, fam
@@ -331,6 +343,8 @@ class Sync:
         self.reassemblers = {}
         self.chunk = []
         self.commit_q = asyncio.Queue()
+        self.pending = None         # the batch being committed; cleared only once it is stored
+        self._commit_lock = asyncio.Lock()
         self._last_end = None
         self._last_ack_ms = 0
         self.ack_retry_s = 2.0
@@ -390,6 +404,48 @@ class Sync:
         self._last_end, self._last_ack_ms = end_data, now_ms
         frames, self.chunk = self.chunk, []
         self.commit_q.put_nowait((end_data, frames, False))
+
+    async def commit_pending(self):
+        """Store `pending`, and keep it if the write fails. Shielded, because the SQLite thread runs on
+        after a cancel and the next commit must wait for it."""
+        async def commit():
+            async with self._commit_lock:
+                if self.pending is None:
+                    return
+                end_data, frames, complete = self.pending
+                trim = int.from_bytes(end_data[0:4], "little") if end_data else None
+                await asyncio.to_thread(self.db.commit_chunk, self.device_id, frames, trim, complete)
+                self.pending = None
+                self.committed += len(frames)
+        await asyncio.shield(asyncio.ensure_future(commit()))
+
+    def all_stored(self):
+        """True when no complete batch is waiting. `chunk` may still hold a tail."""
+        return self.pending is None and self.commit_q.empty()
+
+    def unsaved_frames(self):
+        """How many captured frames exist only in memory."""
+        queued = []
+        while not self.commit_q.empty():
+            queued.append(self.commit_q.get_nowait())
+        for batch in queued:
+            self.commit_q.put_nowait(batch)
+        batches = queued + ([self.pending] if self.pending else [])
+        return len(self.chunk) + sum(len(frames) for _, frames, _ in batches)
+
+    async def flush_unsaved(self):
+        """Store everything held in memory, oldest first, without acking it. On failure the frames stay
+        in memory. Call it only after the session's committer has been cancelled."""
+        if self.chunk:
+            self.commit_q.put_nowait((None, self.chunk, False))
+            self.chunk = []
+        try:
+            await self.commit_pending()
+            while not self.commit_q.empty():
+                self.pending = self.commit_q.get_nowait()
+                await self.commit_pending()
+        except Exception as e:
+            print(f"  commit failed, {self.unsaved_frames()} frames NOT saved: {e}", flush=True)
 
 
 async def _acquire(address, tries=6):
@@ -509,16 +565,19 @@ async def _session(client, s, db, fam, args, stop_all):
     async def committer():
         seq = 50
         while not sess_stop.is_set():
+            # Retry a failed batch before taking the next one. Acking a later batch would let the strap
+            # trim the one that was never stored.
+            if s.pending is None:
+                try:
+                    s.pending = await asyncio.wait_for(s.commit_q.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    continue
+            end_data, frames, complete = s.pending
             try:
-                end_data, frames, complete = await asyncio.wait_for(s.commit_q.get(), timeout=0.5)
-            except asyncio.TimeoutError:
-                continue
-            trim = int.from_bytes(end_data[0:4], "little") if end_data else None
-            try:
-                await asyncio.to_thread(db.commit_chunk, s.device_id, frames, trim, complete)
-                s.committed += len(frames)
+                await s.commit_pending()
             except Exception as e:
-                print(f"  commit failed (NOT acking): {e}", flush=True)
+                print(f"  commit failed (NOT acking, will retry): {e}", flush=True)
+                await asyncio.sleep(COMMIT_RETRY_S)
                 continue
             # persist-before-emit: only stream frames AFTER they are durably committed (mirrors
             # persist-before-ack). Consumers (e.g. a cloud-upload tool) receive the live frame feed
@@ -560,8 +619,10 @@ async def _session(client, s, db, fam, args, stop_all):
             await asyncio.sleep(1.0)
             if not client.is_connected:
                 outcome["v"] = "dropped"; sess_stop.set(); return
-            if s.history_complete and s.commit_q.empty():
-                await asyncio.sleep(1.5); outcome["v"] = "complete"; sess_stop.set(); return
+            if s.history_complete and s.all_stored():
+                await asyncio.sleep(1.5)
+                if s.all_stored():
+                    outcome["v"] = "complete"; sess_stop.set(); return
             if s.last_offload_ms and (int(time.time() * 1000) - s.last_offload_ms) > args.idle * 1000:
                 outcome["v"] = "idle"; sess_stop.set(); return
             if stop_all.is_set():
@@ -595,12 +656,7 @@ async def _session(client, s, db, fam, args, stop_all):
     if sys.stdout.isatty():
         sys.stdout.write("\n"); sys.stdout.flush()   # leave the in-place progress line intact
     await asyncio.sleep(0.2)
-    if s.chunk:
-        try:
-            await asyncio.to_thread(db.commit_chunk, s.device_id, s.chunk, None, False)
-            s.committed += len(s.chunk); s.chunk = []
-        except Exception:
-            pass
+    await s.flush_unsaved()
     return outcome["v"], s.committed - start
 
 
@@ -647,13 +703,12 @@ async def _realtime_session(client, s, db, fam, args, stop_all, deadline):
     async def committer():
         while not sess_stop.is_set():
             await asyncio.sleep(args.flush)
-            if s.chunk:
-                frames, s.chunk = s.chunk, []
-                try:
-                    await asyncio.to_thread(db.commit_chunk, s.device_id, frames, None, False)
-                    s.committed += len(frames)
-                except Exception as e:
-                    print(f"  commit failed: {e}", flush=True)
+            if s.pending is None and s.chunk:
+                s.pending, s.chunk = (None, s.chunk, False), []
+            try:
+                await s.commit_pending()
+            except Exception as e:
+                print(f"  commit failed (will retry): {e}", flush=True)
 
     async def keepalive():
         seq = 10
@@ -686,12 +741,7 @@ async def _realtime_session(client, s, db, fam, args, stop_all, deadline):
     for t in tasks:
         t.cancel()
     await asyncio.sleep(0.2)
-    if s.chunk:                                                    # final flush of the tail
-        try:
-            await asyncio.to_thread(db.commit_chunk, s.device_id, s.chunk, None, False)
-            s.committed += len(s.chunk); s.chunk = []
-        except Exception:
-            pass
+    await s.flush_unsaved()                                        # the tail
     return outcome["v"], s.committed - start
 
 
@@ -752,8 +802,12 @@ async def _run_realtime(args, db):
         if not stop_all.is_set() and time.time() < deadline:
             await asyncio.sleep(1.0)
 
+    await s.flush_unsaved()
+    unsaved = s.unsaved_frames()
     cnts = db.counts(did)
     print(f"\nrealtime done: {s.committed} frames stored  db={args.db}  device={info[0]} ({args.model})", flush=True)
+    if unsaved:
+        print(f"  WARNING: {unsaved} captured frames were NOT saved, see the commit errors above", flush=True)
     print(f"  by type: {cnts}  (40=REALTIME_DATA w/ R-R, 43=raw IMU)", flush=True)
     if args.out:
         print(f"  exported {db.export_json(did, args.out)} frames → {args.out}", flush=True)
@@ -852,11 +906,16 @@ async def _run(args, db):
             break
         await asyncio.sleep(1.0)
 
+    await s.flush_unsaved()
+    unsaved = s.unsaved_frames()
     cov = db.coverage(did)
     print(f"\nstored this run: {s.committed} frames   db={args.db}  device={info[0]} ({args.model})", flush=True)
     print(f"  coverage: {_fmt(cov[0])} → {_fmt(cov[1])}  ({cov[2] or 0} type-47)", flush=True)
     print(f"  HISTORY_START={s.history_start} END={s.history_end} COMPLETE={s.history_complete}", flush=True)
-    print(f"  drained to completion: {'yes' if s.history_complete else 'no (resume to continue)'}", flush=True)
+    if unsaved:
+        print(f"  WARNING: {unsaved} received frames were NOT saved, see the commit errors above", flush=True)
+    drained = s.history_complete and not unsaved
+    print(f"  drained to completion: {'yes' if drained else 'no (resume to continue)'}", flush=True)
     if args.out:
         print(f"  exported {db.export_json(did, args.out)} frames → {args.out}", flush=True)
     try:
