@@ -402,4 +402,6 @@ The iOS client sends a subset of the registry: the 14-day replacement windows of
 - An empty window is sent only by **Export now**. The app's reads answer "no rows" on a database error,
   and an automatic run must not turn that into a deletion. Deleting the only workout of a window
   therefore reaches the receiver with the next workout or the next **Export now**.
+- `batchId` and `replacementId` are random. A retry of the same bytes repeats them until the batch is
+  accepted; content that returns to an earlier state gets new ones, so it is applied again.
 - Bodies are sent without `Content-Encoding`. Only HTTPS endpoints are accepted, and redirects are refused.

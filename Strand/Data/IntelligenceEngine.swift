@@ -830,6 +830,8 @@ final class IntelligenceEngine: ObservableObject {
                     RescoreBackgroundScheduler.markRescoreOwed()
                     RescoreBackgroundScheduler.schedule(log: { [weak self] in self?.diagnosticSink?($0, nil) })
                     diagnosticSink?("re-score: older history queued for processing after the recent-night opportunity", nil)
+                    // The recent nights are published, and those are the ones an export is about.
+                    SelfHostedPush.shared.onAnalysisPass(repository: repo)
                     return
                 }
             }

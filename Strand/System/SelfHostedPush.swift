@@ -63,6 +63,10 @@ final class SelfHostedPush: ObservableObject {
         static let receiver = "selfHostedPush.receiverStateId"
         /// Per stream, the digest of the window the receiver last accepted.
         static let accepted = "selfHostedPush.accepted"
+        /// Per stream, the digest and the ids of the batch last sent and not yet accepted.
+        static let pending = "selfHostedPush.pending"
+        /// The stream names the receiver last advertised.
+        static let streams = "selfHostedPush.streams"
         static let lastSuccess = "selfHostedPush.lastSuccess"
     }
 
@@ -82,6 +86,8 @@ final class SelfHostedPush: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private var lastAttempt: Date?
+    /// A run waiting for `minimumInterval` to pass, so a pass that comes too early is late, not lost.
+    private var trailing: Task<Void, Never>?
     /// Raised by every change of the destination, so a run that began before it stores nothing.
     private var generation = 0
 
@@ -106,9 +112,14 @@ final class SelfHostedPush: ObservableObject {
             guard let clean = SelfHostedPushProtocol.token(token), SelfHostedPushTokenStore.save(clean) else { return false }
             hasToken = true
         }
-        endpointText = url.absoluteString
-        defaults.set(endpointText, forKey: Key.endpoint)
-        forgetProgress()
+        if url.absoluteString == endpointText {
+            // The same receiver with a new token still has what it accepted.
+            restartRuns()
+        } else {
+            endpointText = url.absoluteString
+            defaults.set(endpointText, forKey: Key.endpoint)
+            forgetProgress()
+        }
         return true
     }
 
@@ -122,16 +133,23 @@ final class SelfHostedPush: ObservableObject {
     func setEnabled(_ on: Bool) {
         enabled = on && isConfigured
         defaults.set(enabled, forKey: Key.enabled)
-        if !enabled { generation += 1 }
+        if !enabled { restartRuns() }
+    }
+
+    /// Ends what is running or waiting; the next pass may start at once.
+    private func restartRuns() {
+        generation += 1
+        trailing?.cancel()
+        trailing = nil
+        lastAttempt = nil
+        problem = nil
     }
 
     private func forgetProgress() {
-        generation += 1
-        lastAttempt = nil
-        problem = nil
+        restartRuns()
         acceptedStreams = nil
         lastSuccess = nil
-        for key in [Key.receiver, Key.accepted, Key.lastSuccess] { defaults.removeObject(forKey: key) }
+        for key in [Key.receiver, Key.accepted, Key.pending, Key.streams, Key.lastSuccess] { defaults.removeObject(forKey: key) }
     }
 
     // MARK: Runs
@@ -157,9 +175,19 @@ final class SelfHostedPush: ObservableObject {
 
     /// After an analysis pass. Returns at once: a slow or dead receiver must never hold up a sync or a score.
     func onAnalysisPass(repository: Repository) {
-        guard enabled, activity == .idle,
-              lastAttempt.map({ Date().timeIntervalSince($0) >= Self.minimumInterval }) ?? true else { return }
-        Task { await self.export(repository: repository, always: false) }
+        guard enabled, trailing == nil else { return }
+        let wait = lastAttempt.map { Self.minimumInterval - Date().timeIntervalSince($0) } ?? 0
+        guard wait > 0 || activity != .idle else {
+            Task { await self.export(repository: repository, always: false) }
+            return
+        }
+        trailing = Task { [weak self] in
+            // A clock set back would make the wait longer than the interval itself.
+            try? await Task.sleep(for: .seconds(min(max(wait, 30), Self.minimumInterval)))
+            guard !Task.isCancelled, let self else { return }
+            self.trailing = nil
+            await self.export(repository: repository, always: false)
+        }
     }
 
     /// `always` sends every window, also one the receiver has already accepted.
@@ -182,24 +210,37 @@ final class SelfHostedPush: ObservableObject {
         do {
             let window = SelfHostedPushProtocol.Window(now: now, timeZone: .current)
             let parts = try await snapshot(repository, window)
-            guard mine == generation, parts.contains(where: { isDue($0, always) }) else { return }
+            guard mine == generation else { return }
+            // A stream the receiver does not take is no reason to ask it again on every pass.
+            let known = defaults.stringArray(forKey: Key.streams)
+            guard parts.contains(where: { isDue($0, always) && (always || known?.contains($0.stream.rawValue) ?? true) }) else {
+                if problem == .localData { problem = nil }
+                return
+            }
 
             let found = try await capabilities(endpoint, token)
             guard mine == generation else { return }
             // Another receiver state has none of what was accepted before.
             if defaults.string(forKey: Key.receiver) != found.receiverStateId {
                 defaults.removeObject(forKey: Key.accepted)
+                defaults.removeObject(forKey: Key.pending)
                 defaults.set(found.receiverStateId, forKey: Key.receiver)
             }
+            defaults.set(found.streams.map(\.rawValue), forKey: Key.streams)
+            var sent = false
             for part in parts where found.streams.contains(part.stream) && isDue(part, always) {
+                let ids = batchIds(part)
                 let batch = try SelfHostedPushProtocol.batch(
                     stream: part.stream, lines: part.lines, recordCount: part.count, window: window, deviceId: Self.scope,
-                    sourceId: sourceId, batchId: UUID().uuidString.lowercased(), replacementId: UUID().uuidString.lowercased())
+                    sourceId: sourceId, batchId: ids.batch, replacementId: ids.replacement)
                 try await send(batch, endpoint, token)
                 guard mine == generation else { return }
                 accepted[part.stream.rawValue] = part.digest
+                pending[part.stream.rawValue] = nil
+                sent = true
             }
             problem = nil
+            guard sent else { return }
             lastSuccess = Date()
             defaults.set(lastSuccess, forKey: Key.lastSuccess)
         } catch {
@@ -252,6 +293,21 @@ final class SelfHostedPush: ObservableObject {
         set { defaults.set(newValue, forKey: Key.accepted) }
     }
 
+    private var pending: [String: [String]] {
+        get { defaults.dictionary(forKey: Key.pending) as? [String: [String]] ?? [:] }
+        set { defaults.set(newValue, forKey: Key.pending) }
+    }
+
+    /// A retry of the same bytes repeats the ids of the attempt before it, so the receiver can recognise it.
+    /// Anything else gets new ones, also content that was sent once before: under its old id the receiver
+    /// would answer from its record and not apply it again.
+    private func batchIds(_ part: Part) -> (batch: String, replacement: String) {
+        if let p = pending[part.stream.rawValue], p.count == 3, p[0] == part.digest { return (p[1], p[2]) }
+        let ids = (batch: UUID().uuidString.lowercased(), replacement: UUID().uuidString.lowercased())
+        pending[part.stream.rawValue] = [part.digest, ids.batch, ids.replacement]
+        return ids
+    }
+
     /// Random, made on this phone, and meaningless anywhere else.
     private var sourceId: String {
         if let known = defaults.string(forKey: Key.sourceId) { return known }
@@ -289,11 +345,25 @@ final class SelfHostedPush: ObservableObject {
         var request = request
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let answer: (Data, URLResponse)
-        do { answer = try await Self.session.data(for: request) } catch { throw Problem.network }
-        guard let http = answer.1 as? HTTPURLResponse else { throw Problem.network }
-        guard (200..<300).contains(http.statusCode) else { throw Problem.status(http.statusCode) }
-        return answer.0
+        do {
+            let (bytes, response) = try await Self.session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else { throw Problem.network }
+            guard (200..<300).contains(http.statusCode) else {
+                bytes.task.cancel()
+                throw Problem.status(http.statusCode)
+            }
+            // One byte over the limit is enough for the parser to refuse it; the rest is not worth loading.
+            var body = Data()
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count > SelfHostedPushProtocol.maxResponseBytes { bytes.task.cancel(); break }
+            }
+            return body
+        } catch let problem as Problem {
+            throw problem
+        } catch {
+            throw Problem.network
+        }
     }
 
     private func capabilities(_ endpoint: URL, _ token: String) async throws -> SelfHostedPushProtocol.Capabilities {

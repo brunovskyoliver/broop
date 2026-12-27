@@ -41,7 +41,8 @@ struct BroopAccountPushView: View {
                                        ? String(localized: "Exports what changed after a strap sync, at most every five minutes, over any network.")
                                        : String(localized: "Save a valid endpoint and token before enabling."),
                                    isOn: Binding(get: { push.enabled }, set: { turn($0) }),
-                                   enabled: push.isConfigured)
+                                   // A restored phone brings the switch back without the token: let it be turned off.
+                                   enabled: push.isConfigured || push.enabled)
             }
             BroopAccountSection(title: String(localized: "Status")) {
                 VStack(alignment: .leading, spacing: 10) {
