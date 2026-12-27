@@ -9,13 +9,16 @@ verified whoop5 offsets minus 4, and match the on-hardware HISTORY_END the strap
 """
 
 import asyncio
+import io
 import os
 import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
-from contextlib import suppress
+from contextlib import redirect_stdout, suppress
+from types import SimpleNamespace
 from unittest import mock
 
 import whoop_frame as wf
@@ -275,6 +278,170 @@ class DecodeWiringTests(unittest.TestCase):
         did = self.db.upsert_device("AA:BB:CC:DD:EE:FF", model="whoop4")
         self.db.set_state(did, "last_decoded_frame_id", "5")
         self.assertEqual(self.db.state(did)["last_decoded_frame_id"], "5")
+
+
+class _FakeClient:
+    """BLE client double: records writes in order and stays connected until told otherwise."""
+
+    def __init__(self, on_start=None):
+        self.is_connected = True
+        self.writes = []
+        self._on_start = on_start
+
+    async def start_notify(self, _uuid, _callback):
+        pass
+
+    async def write_gatt_char(self, _char, frame, response=False):
+        self.writes.append(bytes(frame))
+        if frame[6] == ws.CMD_SEND_HISTORICAL_DATA and self._on_start is not None:
+            callback, self._on_start = self._on_start, None
+            callback()
+
+    def acked_trims(self):
+        """The trim cursors acked so far, in order. Payload is 0x01 + 8 bytes of end_data."""
+        return [bytes(f[8:16]) for f in self.writes if f[6] == ws.CMD_HISTORICAL_DATA_RESULT]
+
+
+class CommitFailureTests(unittest.TestCase):
+    """A failed SQLite write must not lose captured frames or let the strap trim past them."""
+
+    END_A = b"\x01\x00\x00\x00\xAA\xAA\xAA\xAA"
+    END_B = b"\x02\x00\x00\x00\xBB\xBB\xBB\xBB"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = ws.WhoopDB(os.path.join(self.tmp.name, "t.db"))
+        self.addCleanup(self.db.close)
+        self.did = self.db.upsert_device("AA:BB:CC:DD:EE:FF", model="whoop4")
+        self.fam = ws.Family("whoop4")
+        self.sync = ws.Sync(self.db, self.did, self.fam)
+        self.out = io.StringIO()
+        # The session loops poll every 0.5 to 2 seconds. Run them ten times faster.
+        real_sleep = asyncio.sleep
+
+        async def fast_sleep(seconds):
+            await real_sleep(seconds / 10)
+
+        fast = mock.patch.object(ws.asyncio, "sleep", new=fast_sleep)
+        fast.start()
+        self.addCleanup(fast.stop)
+
+    def _row(self, hexstr):
+        return (1, "61080005", 47, 1000, 60, hexstr)
+
+    def _stored(self):
+        return [r[0] for r in self.db.db.execute("SELECT hex FROM frames ORDER BY id")]
+
+    def _fail_commits(self, times):
+        """Make the first `times` commits raise the way a locked database does."""
+        real, left = self.db.commit_chunk, [times]
+
+        def commit(*args):
+            if left[0] > 0:
+                left[0] -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return real(*args)
+
+        patcher = mock.patch.object(self.db, "commit_chunk", side_effect=commit)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _run_history(self, client, idle=30.0, then=None):
+        """Run one offload session. With `then`, call it and run a second session on the same loop."""
+        args = SimpleNamespace(stall=60.0, idle=idle, model="whoop4")
+
+        async def session(c):
+            return await asyncio.wait_for(
+                ws._session(c, self.sync, self.db, self.fam, args, asyncio.Event()), timeout=20)
+
+        async def go():
+            result = await session(client)
+            if then is not None:
+                then()
+                self.second_outcome, _ = await session(_FakeClient())
+            return result
+
+        with redirect_stdout(self.out):
+            return asyncio.run(go())
+
+    def _run_realtime(self, seconds):
+        args = SimpleNamespace(flush=0.2, keepalive=60.0)
+
+        async def go():
+            return await asyncio.wait_for(
+                ws._realtime_session(_FakeClient(), self.sync, self.db, self.fam, args,
+                                     asyncio.Event(), time.time() + seconds), timeout=20)
+
+        with redirect_stdout(self.out):
+            return asyncio.run(go())
+
+    def _queue_final_chunk(self):
+        self.sync.history_complete = 1
+        self.sync.commit_q.put_nowait((None, [self._row("aa01")], True))
+
+    def test_final_history_chunk_survives_a_failed_commit(self):
+        self._fail_commits(1)
+        outcome, got = self._run_history(_FakeClient(on_start=self._queue_final_chunk))
+        self.assertEqual(self._stored(), ["aa01"])
+        self.assertEqual((outcome, got), ("complete", 1))
+        self.assertEqual(self.db.state(self.did).get("history_complete"), "1")
+
+    def test_a_later_chunk_is_not_acked_before_the_failed_one_is_stored(self):
+        """Acking B lets the strap trim everything up to B, including an unsaved A."""
+        self._fail_commits(1)
+
+        def queue():
+            self.sync.commit_q.put_nowait((self.END_A, [self._row("aa01")], False))
+            self.sync.commit_q.put_nowait((self.END_B, [self._row("aa02")], False))
+            self.sync.history_complete = 1
+
+        client = _FakeClient(on_start=queue)
+        self._run_history(client)
+        self.assertEqual(self._stored(), ["aa01", "aa02"])
+        self.assertEqual(client.acked_trims(), [self.END_A, self.END_B])
+
+    def test_history_is_not_complete_while_the_database_keeps_failing(self):
+        self._fail_commits(10 ** 6)
+        client = _FakeClient(on_start=self._queue_final_chunk)
+        outcome, got = self._run_history(client, idle=0.5)
+        self.assertEqual((outcome, got), ("idle", 0))
+        self.assertEqual(client.acked_trims(), [])
+        self.assertEqual(self.sync.unsaved_frames(), 1)
+        self.assertIn("NOT saved", self.out.getvalue())
+
+    def test_unsaved_history_is_written_by_the_next_session(self):
+        self._fail_commits(10 ** 6)
+        self._run_history(_FakeClient(on_start=self._queue_final_chunk), idle=0.5,
+                          then=mock.patch.stopall)
+        outcome = self.second_outcome
+        self.assertEqual(outcome, "complete")
+        self.assertEqual(self._stored(), ["aa01"])
+        self.assertEqual(self.sync.unsaved_frames(), 0)
+
+    def test_realtime_frames_survive_a_failed_commit(self):
+        self._fail_commits(1)
+        self.sync.chunk = [self._row("bb01"), self._row("bb02")]
+        _, got = self._run_realtime(0.3)
+        self.assertEqual(self._stored(), ["bb01", "bb02"])
+        self.assertEqual(got, 2)
+
+    def test_realtime_reports_frames_it_could_not_flush(self):
+        self._fail_commits(10 ** 6)
+        self.sync.chunk = [self._row("bb01")]
+        self._run_realtime(0.3)
+        self.assertEqual(self.sync.unsaved_frames(), 1)
+        self.assertIn("NOT saved", self.out.getvalue())
+
+    def test_a_half_written_chunk_releases_the_write_lock(self):
+        unbindable = (1, "61080005", 47, 1000, 60, object())
+        with self.assertRaises(sqlite3.Error):
+            self.db.commit_chunk(self.did, [self._row("aa01"), unbindable], 1, False)
+        other = sqlite3.connect(os.path.join(self.tmp.name, "t.db"), timeout=0.05)
+        self.addCleanup(other.close)
+        other.execute("INSERT INTO sync_state(device_id,k,v) VALUES(99,'x','1')")
+        other.commit()
+        self.assertEqual(self._stored(), [])
 
 
 class _FakeSync:
