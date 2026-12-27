@@ -731,7 +731,8 @@ extension WhoopStore {
             .appendingPathComponent((Bundle.main.bundleIdentifier ?? "com.noopapp.noop") + ".scratch",
                                     isDirectory: true)
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-        let url = scratch.appendingPathComponent("raw-sensors-\(stamp).csv")
+        // The suffix keeps two exports in the same second from overwriting each other.
+        let url = scratch.appendingPathComponent("raw-sensors-\(stamp)-\(UUID().uuidString.prefix(8)).csv")
         FileManager.default.createFile(atPath: url.path, contents: nil)
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }

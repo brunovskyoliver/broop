@@ -163,6 +163,10 @@ enum RescoreBackgroundScheduler {
     /// an incoming call — therefore self-correct within seconds, and the case that matters is never missed.
     static var isBackgrounded: Bool {
         if let override = backgroundStateOverride { return override }
+        #if DEBUG
+        // A headless simulator does not always activate the test host, which deferred passes at random.
+        if AppMain.hostsUnitTests { return false }
+        #endif
         return UIApplication.shared.applicationState != .active
     }
 

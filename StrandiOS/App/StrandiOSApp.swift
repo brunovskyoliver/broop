@@ -3,7 +3,6 @@ import StrandDesign
 import UserNotifications
 
 /// iOS entry point: one `WindowGroup` holding the launch gates and `RootTabView`.
-@main
 struct StrandiOSApp: App {
     /// UIKit bridge for Home Screen quick actions. SwiftUI keeps ownership of the scene and window.
     @UIApplicationDelegateAdaptor(HomeScreenQuickActionAppDelegate.self) private var appDelegate

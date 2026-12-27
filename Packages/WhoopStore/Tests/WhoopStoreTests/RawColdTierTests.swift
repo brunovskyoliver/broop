@@ -139,6 +139,16 @@ final class RawColdTierTests: XCTestCase {
         try await assertSame(plain, sealed, before: before)
     }
 
+    /// The comparison the reader tests rest on must see one changed row, a changed label and a changed type.
+    func testOneChangedRowIsADifferentAnswer() {
+        let rows = (0..<3).map { HRSample(ts: $0, bpm: 60) }
+        let changed = Array(rows.dropLast()) + [HRSample(ts: 2, bpm: 61)]
+        XCTAssertEqual(diff([Answer(label: "hr", value: rows)], [Answer(label: "hr", value: rows)]), [])
+        for other in [Answer(label: "hr", value: changed), Answer(label: "rr", value: rows), Answer(label: "hr", value: 3)] {
+            XCTAssertEqual(diff([Answer(label: "hr", value: rows)], [other]).count, 1)
+        }
+    }
+
     func testByteEstimatesCountChunkBytes() async throws {
         let store = try await seeded()
         try await store.runStorageMaintenance(now: now, compact: true)
@@ -387,7 +397,7 @@ final class RawColdTierTests: XCTestCase {
         let lines = try await snapshot(store, devices: devices, windows: windows, start: start, now: now,
                                        csvSince: now - 3 * 86_400, rowLimit: 5_000_000, digest: true)
         let out = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent(name)
-        try lines.joined(separator: "\n").write(to: out, atomically: true, encoding: .utf8)
+        try lines.map(\.description).joined(separator: "\n").write(to: out, atomically: true, encoding: .utf8)
         print("COLD dump \(name): \(lines.count) answers in \(String(format: "%.1f", Date().timeIntervalSince(t1))) s")
     }
 
@@ -455,7 +465,7 @@ final class RawColdTierTests: XCTestCase {
     }
 
     /// Everything a caller can read about the raw streams, one line per answer.
-    private func snapshot(_ store: WhoopStore) async throws -> [String] {
+    private func snapshot(_ store: WhoopStore) async throws -> [Answer] {
         let start = now - 4 * 86_400
         let windows = [(0, Int.max - 1), (start, now), (start + 7200, start + 7200 + 1800),
                        (now - 50 * 3600, now - 40 * 3600), (start + 86_400 + 13, start + 2 * 86_400 - 1), (5, 10)]
@@ -464,15 +474,22 @@ final class RawColdTierTests: XCTestCase {
     }
 
     private func snapshot(_ store: WhoopStore, devices: [String], windows: [(Int, Int)], start: Int, now: Int,
-                          csvSince: Int, rowLimit: Int, digest: Bool = false) async throws -> [String] {
-        var out: [String] = []
+                          csvSince: Int, rowLimit: Int, digest: Bool = false) async throws -> [Answer] {
+        var out: [Answer] = []
         let timing = ProcessInfo.processInfo.environment["COLD_TIMING"] != nil
         var last = Date()
-        func add(_ label: String, _ value: Any) {
-            let line = "\(value)"
-            out.append(digest ? "\(label): \(line.utf8.count) bytes, fnv \(fnv(line))" : "\(label): \(line)")
+        func append(_ label: String, _ value: any Equatable) {
+            if digest {
+                let line = "\(value)"
+                out.append(Answer(label: label, value: "\(line.utf8.count) bytes, fnv \(fnv(line))"))
+            } else {
+                out.append(Answer(label: label, value: value))
+            }
             if timing { let t = Date().timeIntervalSince(last); if t > 0.05 { print(String(format: "SLOW %.3f %@", t, label)) }; last = Date() }
         }
+        func add<T: Equatable>(_ label: String, _ value: T) { append(label, value) }
+        // Tuples are not Equatable, so those few answers are compared as text.
+        func add(_ label: String, _ value: Any) { append(label, "\(value)") }
         add("hrFingerprint()", try await store.hrFingerprint())
         add("analysisFingerprint", try await store.analysisFingerprint())
         add("storageRowCounts", try await store.storageRowCounts().sorted { $0.key < $1.key })
@@ -527,7 +544,7 @@ final class RawColdTierTests: XCTestCase {
                 add("\(w) v18Aux", try await store.v18AuxSamples(deviceId: device, from: from, to: to, limit: rowLimit))
             }
         }
-        out.append(contentsOf: try await revisionTable(store))
+        out.append(contentsOf: try await revisionTable(store).map { Answer(label: "revisions", value: $0) })
         return out
     }
 
@@ -548,18 +565,33 @@ final class RawColdTierTests: XCTestCase {
         try await store.dbWriter.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM rawChunk") ?? 0 }
     }
 
-    private func diff(_ a: [String], _ b: [String]) -> [String] {
-        guard a != b else { return [] }
+    private func diff(_ a: [Answer], _ b: [Answer]) -> [String] {
         if a.count != b.count { return ["line count \(a.count) vs \(b.count)"] }
-        return zip(a, b).filter { $0 != $1 }.prefix(5).map { "\(String($0.prefix(300)))\n  vs \(String($1.prefix(300)))" }
+        return zip(a, b).filter { $0 != $1 }.prefix(5).map {
+            "\(String($0.description.prefix(300)))\n  vs \(String($1.description.prefix(300)))"
+        }
     }
 
-    private func assertSame(_ plain: WhoopStore, _ sealed: WhoopStore, before: [String]? = nil,
+    private func assertSame(_ plain: WhoopStore, _ sealed: WhoopStore, before: [Answer]? = nil,
                             file: StaticString = #filePath, line: UInt = #line) async throws {
         let a = try await snapshot(plain)
         let b = try await snapshot(sealed)
         XCTAssertEqual(diff(a, b), [], file: file, line: line)
         if let before { XCTAssertEqual(diff(before, b), [], "against the snapshot taken before sealing", file: file, line: line) }
+    }
+}
+
+/// One reader's answer. Rows are compared as values and turned into text only to describe a difference:
+/// printing every row of every reader took minutes.
+private struct Answer: Equatable, CustomStringConvertible {
+    let label: String
+    let value: any Equatable
+
+    var description: String { "\(label): \(value)" }
+
+    static func == (a: Answer, b: Answer) -> Bool {
+        func same<T: Equatable>(_ x: T) -> Bool { (b.value as? T) == x }
+        return a.label == b.label && same(a.value)
     }
 }
 

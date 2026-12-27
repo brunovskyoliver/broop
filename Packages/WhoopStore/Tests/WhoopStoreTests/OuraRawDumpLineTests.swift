@@ -31,4 +31,10 @@ final class OuraRawDumpLineTests: XCTestCase {
         XCTAssertEqual(obj?["hex"] as? String, "800eab")
         XCTAssertEqual(obj?["schema"] as? Int, OuraRawDumpLine.schema)
     }
+
+    func testEveryByteValueEncodesAsTwoLowercaseHexDigits() {
+        let bytes = (0...255).map { UInt8($0) }
+        let line = OuraRawDumpLine.encode(deviceId: "d", utc: 0, iso: "i", bytes: bytes)
+        XCTAssertTrue(line.contains("\"hex\":\"" + bytes.map { String(format: "%02x", $0) }.joined() + "\"}"), line)
+    }
 }

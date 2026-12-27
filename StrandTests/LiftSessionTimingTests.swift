@@ -20,34 +20,41 @@ final class LiftSessionTimingTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Nothing is published while nothing happens — the property that stops a session from redrawing every
-    /// screen that watches it once a second.
-    func testASessionPublishesNothingBetweenTaps() {
-        let c = LiftSessionController(buzz: { _ in }, setStrapHandler: { _ in })
-        c.start(plan: plan(restSec: 90), programId: "p", programName: "Upper A")
-        c.advance()                                              // a set being worked: its clock runs on screen
-        var changes = 0
-        let watching = c.objectWillChange.sink { changes += 1 }
-        RunLoop.main.run(until: Date().addingTimeInterval(2.5))
-        watching.cancel()
-        XCTAssertEqual(changes, 0, "a running set changes nothing the session publishes; its clock ticks by itself")
-    }
-
-    /// A rest's end is the one moment the words change with time alone, and the warning buzz still comes.
-    func testARestsEndIsPublishedOnceAndItsWarningBuzzes() {
-        var buzzes: [UInt8] = []
-        let c = LiftSessionController(buzz: { buzzes.append($0) }, setStrapHandler: { _ in })
-        c.start(plan: plan(restSec: 2), programId: "p", programName: "Upper A")
-        c.advance()                                              // set 1 working
-        c.advance()                                              // set 1 done: a 2 s rest
-        XCTAssertEqual(c.presentation(system: .metric)?.status, "Resting after set 1")
-        var changes = 0
-        let watching = c.objectWillChange.sink { changes += 1 }
+    /// Three sessions wait out the same 3.2 real seconds together, because the timers under test are real.
+    ///
+    /// - Working a set publishes nothing: the property that stops a session from redrawing every screen that
+    ///   watches it once a second.
+    /// - A rest's end is the one moment the words change with time alone, and the warning buzz still comes.
+    /// - Undoing out of a rest cancels its timers: no warning, no end, for a rest that no longer runs.
+    func testOnlyARestsWarningAndEndFireOnTheirOwn() {
+        @MainActor final class Watched {
+            var buzzes: [UInt8] = []
+            var changes = 0
+            var watching: AnyCancellable?
+            lazy var session = LiftSessionController(buzz: { [unowned self] in buzzes.append($0) }, setStrapHandler: { _ in })
+        }
+        func session(restSec: Int, advances: Int) -> Watched {
+            let w = Watched()
+            w.session.start(plan: plan(restSec: restSec), programId: "p", programName: "Upper A")
+            for _ in 0..<advances { w.session.advance() }
+            return w
+        }
+        let working = session(restSec: 90, advances: 1)          // a set being worked: its clock runs on screen
+        let resting = session(restSec: 2, advances: 2)           // set 1 done: a 2 s rest
+        let undone = session(restSec: 2, advances: 2)
+        XCTAssertEqual(resting.session.presentation(system: .metric)?.status, "Resting after set 1")
+        undone.session.undo()                                    // back to working set 1
+        let all = [working, resting, undone]
+        for w in all { w.watching = w.session.objectWillChange.sink { [unowned w] in w.changes += 1 } }
         RunLoop.main.run(until: Date().addingTimeInterval(3.2))
-        watching.cancel()
-        XCTAssertEqual(changes, 1, "the rest's end, once")
-        XCTAssertEqual(buzzes, [LiftSessionController.restWarningBuzzes], "the warning, once")
-        XCTAssertEqual(c.presentation(system: .metric)?.status, "Ready for the next set")
+        for w in all { w.watching?.cancel() }
+
+        XCTAssertEqual(working.changes, 0, "a running set changes nothing the session publishes; its clock ticks by itself")
+        XCTAssertEqual(resting.changes, 1, "the rest's end, once")
+        XCTAssertEqual(resting.buzzes, [LiftSessionController.restWarningBuzzes], "the warning, once")
+        XCTAssertEqual(resting.session.presentation(system: .metric)?.status, "Ready for the next set")
+        XCTAssertEqual(undone.changes, 0)
+        XCTAssertEqual(undone.buzzes, [])
     }
 
     /// When the warning and the end fire. A rest inside the warning window warns a second from now, clear of
@@ -64,21 +71,5 @@ final class LiftSessionTimingTests: XCTestCase {
         let over = LiftSessionController.restEventTimes(endsAt: now, now: now)
         XCTAssertEqual(over.warning, now + 1)
         XCTAssertNil(over.end)
-    }
-
-    /// Undoing out of a rest cancels its timers: no warning, no end, for a rest that no longer runs.
-    func testARestUndoneFiresNothing() {
-        var buzzes: [UInt8] = []
-        let c = LiftSessionController(buzz: { buzzes.append($0) }, setStrapHandler: { _ in })
-        c.start(plan: plan(restSec: 2), programId: "p", programName: "Upper A")
-        c.advance()
-        c.advance()                                              // resting, 2 s
-        c.undo()                                                 // back to working set 1
-        var changes = 0
-        let watching = c.objectWillChange.sink { changes += 1 }
-        RunLoop.main.run(until: Date().addingTimeInterval(3.2))
-        watching.cancel()
-        XCTAssertEqual(changes, 0)
-        XCTAssertEqual(buzzes, [])
     }
 }

@@ -27,7 +27,16 @@ public enum OuraRawDumpLine {
     ///   - iso:   human-readable UTC of `utc`.
     ///   - bytes: the raw TLV notification bytes, hex-encoded verbatim (one or more packed `2+len` records).
     public static func encode(deviceId: String, utc: Int, iso: String, bytes: [UInt8]) -> String {
-        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        let digits = Array("0123456789abcdef".utf8)
+        let hex = String(unsafeUninitializedCapacity: bytes.count * 2) { out in
+            var i = 0
+            for byte in bytes {
+                out[i] = digits[Int(byte >> 4)]
+                out[i + 1] = digits[Int(byte & 15)]
+                i += 2
+            }
+            return i
+        }
         return "{\"schema\":\(schema),\"deviceId\":\"\(deviceId)\",\"utc\":\(utc),"
              + "\"iso\":\"\(iso)\",\"hex\":\"\(hex)\"}"
     }
