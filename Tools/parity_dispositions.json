@@ -1118,6 +1118,206 @@
       "identity_sha256": "8441204e7a91e15f43eb2fcc73e79556351db3c1b51bcaae61064aeb80c6e5dc",
       "platform": "kotlin",
       "rationale": "Kotlin models the auto-save verdict as a data class with a nullable token and this derived flag. Swift models it as the enum cases `.save(token:)` and `.suggest`, so the flag is the case itself."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::maxResponseBytes",
+      "identity_sha256": "4a3e53ed7a1d769267bab469226b85eb4a10775bebe88fcc7323a592de7169dd",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::maxWindowBytes",
+      "identity_sha256": "fa3eb3e455a3b04da7bb4037120fc351790f29e1fe6023101ddecab549cef3d2",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::maxWindowRecords",
+      "identity_sha256": "25f6fc224dc4def19f6014b3436e81e0015f95638f5f9950b2920ef42088f1ba",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::registry",
+      "identity_sha256": "2f629c728f3936d27f15e3d7b669bc13c3f235150bf95a53ff9ab2129c82cae3",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::version",
+      "identity_sha256": "f9e2a35a30cd46252e88b42374eb4b2b8b755e2d1c93bd28c20c3d460261b4e6",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::replacedDays",
+      "identity_sha256": "48df94d99d0e7d25620a88292a72e5b680315ce86a98d4c31732d62243cdcdad",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::batch/8#1",
+      "identity_sha256": "f70b047d68b92dc9c88bbadc4e8f282468b3df1d7947144912d2efaa0285de65",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::encode/1#1",
+      "identity_sha256": "989fbb50622af2a87170d63322d94d190f021391d8c27c00227806704bfc98e8",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::encode/1#2",
+      "identity_sha256": "c9313ac0513263adfa1cf86fd219192d0bd8d96586ec83a58f4a6b839c51cdd8",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::endpoint/1#1",
+      "identity_sha256": "f8688bcd508c6be173c95dcf79a7d0b5f531e129dc12a496b367e5df7a121a7d",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::isCanonicalUUID/1#1",
+      "identity_sha256": "83a8302aa0f3edb6a4cbf1c1fa3f1d42a14e9669b5dfafaef576717b57dcb25c",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::isDue/4#1",
+      "identity_sha256": "b46eacf8fe3c18efe47cc137d6274309c63b2c6919b3caccc3e1ff9d82426a7a",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::key/1#1",
+      "identity_sha256": "9b23bb4a7faefaf378583194c1d3253df2f3f1016e5fcc1017ec3eaff77ecd51",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::line/1#1",
+      "identity_sha256": "5f5dbea41c1b46822bdc564510c4bfb5d6e31994a88b511caece309f7357c7f2",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::of/1#1",
+      "identity_sha256": "b6645fbad17b14ab453147430eb8bb0d91af258367a1e153abd8bd0aa9bcf065",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::of/1#2",
+      "identity_sha256": "08d32763e78c0d5b5c260581ee57dac37283d44ddf86443942a5a43565fd6a5d",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::of/1#3",
+      "identity_sha256": "8a3e98ccc9d8e7387b94a885d715dc68ea6842d5b25ca5227c37d5b6feff8206",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::of/1#4",
+      "identity_sha256": "c1138e58bafba71749980985d4b1b7b0658293afa1d811f4bfce78e2433a54ee",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::parseCapabilities/1#1",
+      "identity_sha256": "e05e04f65c9b34be125ca5cf38f5cdf38bd92ae659ee098e59801d565b74e49d",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::records/2#1",
+      "identity_sha256": "a08e8d944de83910b601dabbd1c856e5a26f9275d271eac6f3138323057887a1",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::records/2#2",
+      "identity_sha256": "3ad98ba0e161b5fa4e046f2e6e529b479bad42632411ef4ce2c505e3ed1e946e",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::records/2#3",
+      "identity_sha256": "3983dab27ec8e4e9bdeaec85e04b42c10a5c0504f86ea239ce56f869473dcebb",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::token/1#1",
+      "identity_sha256": "dca6f9ef0eb2b5fe74e64b3b3cbede750135a7e4376bee3731bdf0dccbdf04cd",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift::verifyAcknowledgement/2#1",
+      "identity_sha256": "f44eaa6209d54ee9e67d25be430004e05df58ded618c3e4be4375558ba546b4c",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/SelfHostedPushProtocol.swift",
+      "identity_sha256": "2c40564887863a60d9ce4e3850d3e7dd3dd5cfb66420e15e295204528ebd317f",
+      "platform": "swift",
+      "rationale": "iOS sender of docs/PUSH_PROTOCOL.md. Android's sender of the same contract is com.noop.push, outside the scanned Kotlin roots, and out_of_scope_twin accepts Kotlin declarations only."
     }
   ]
 }

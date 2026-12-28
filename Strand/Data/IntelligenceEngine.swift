@@ -830,6 +830,8 @@ final class IntelligenceEngine: ObservableObject {
                     RescoreBackgroundScheduler.markRescoreOwed()
                     RescoreBackgroundScheduler.schedule(log: { [weak self] in self?.diagnosticSink?($0, nil) })
                     diagnosticSink?("re-score: older history queued for processing after the recent-night opportunity", nil)
+                    // The recent nights are published, and those are the ones an export is about.
+                    SelfHostedPush.shared.onAnalysisPass(repository: repo)
                     return
                 }
             }
@@ -861,6 +863,8 @@ final class IntelligenceEngine: ObservableObject {
         // per-day detection cache keeps a quiet tick from re-detecting unchanged days.
         guard !Task.isCancelled else { return }
         await WorkoutDetectedNotifier.onAnalysisPass(repository: repo)
+        // After the auto-save, so a workout it just saved goes out too. Does nothing until configured, never waits.
+        SelfHostedPush.shared.onAnalysisPass(repository: repo)
     }
 
     private func analyzeRecentPass(maxDays: Int, force: Bool, skipIfUnchanged: Bool,

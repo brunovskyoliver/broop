@@ -215,6 +215,9 @@ struct BroopAccountIntegrationsView: View {
                     BroopAccountLink(value: BroopScreen.shortcutsExport, symbol: "square.and.arrow.up",
                                      title: String(localized: "Shortcuts Export"),
                                      subtitle: String(localized: "Strap data into Apple Health without HealthKit"))
+                    BroopAccountLink(value: BroopScreen.selfHostedPush, symbol: "arrow.up.forward.app",
+                                     title: String(localized: "Self-hosted push"),
+                                     subtitle: String(localized: "Experimental one-way export to an endpoint you control. Off by default."))
                     BroopAccountLink(value: BroopScreen.siriShortcuts, symbol: "mic",
                                      title: String(localized: "Siri & Shortcuts"))
                 }

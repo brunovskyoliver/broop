@@ -391,3 +391,17 @@ logical v1 streams, but every implementation uses explicit registry projections 
 or `SELECT *`. A platform lacking a nullable exported column emits `null`; platform-only columns stay
 absent until a later negotiated registry version. Scheduling and credential storage are platform
 concerns and do not change NDJSON, acknowledgement, idempotency, or replacement semantics.
+
+The iOS client sends a subset of the registry: the 14-day replacement windows of `dailyMetric`,
+`sleepSession` and `workout`, each as one part. It sends no append-only stream and no `journal`.
+
+- The rows are the ones the app shows, reconciled across straps and imports, under the one `deviceId`
+  `my-whoop`. Changing a strap therefore does not start a second scope.
+- `motionJSON`, `sleepStateJSON` and `routePolyline` are always `null`.
+- A changed window is sent whole, not only its changed days. An unchanged one causes no request.
+- An empty window is sent only by **Export now**. The app's reads answer "no rows" on a database error,
+  and an automatic run must not turn that into a deletion. Deleting the only workout of a window
+  therefore reaches the receiver with the next workout or the next **Export now**.
+- `batchId` and `replacementId` are random. A retry of the same bytes repeats them until the batch is
+  accepted; content that returns to an earlier state gets new ones, so it is applied again.
+- Bodies are sent without `Content-Encoding`. Only HTTPS endpoints are accepted, and redirects are refused.

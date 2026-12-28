@@ -56,7 +56,7 @@ these are features, not a count of individual requests or destinations.
 | AI Coach / macOS, iOS, Android (§1.1a) | Unconfigured initially; requests after provider setup for chat, model refresh or enabled briefs | Provider authentication when required; conversation text; health summaries only with data consent; optional chart attachment on Apple/Gemini | Chosen provider or Custom server |
 | Oura history import / opt-in macOS, iOS build (§1.1b) | Compiled out by default; user starts authorization/import | OAuth credentials, authorization/refresh tokens and history query parameters; no existing NOOP health data | `cloud.ouraring.com`, `api.ouraring.com` |
 | Update check / macOS, iOS, Android (§1.1c) | Automatic check **on by default**, at most daily after onboarding/Terms; manual check on tap | Public release `GET`; no health data or app-added user/account identifier | `api.github.com` |
-| Self-hosted push / Android (§1.1d) | Experimental, **off by default**; configured export after offload/launch or on tap; explicit connection test | Bearer authentication; capability `GET`; versioned health batches with local installation/device IDs on export | User-owned HTTP(S) endpoint |
+| Self-hosted push / Android, iOS (§1.1d) | Experimental, **off by default**; configured export after offload/launch (iOS: after an analysis pass) or on tap; explicit connection test | Bearer authentication; capability `GET`; versioned health batches with local installation/device IDs on export | User-owned HTTP(S) endpoint |
 
 **Platform services are a separate boundary.** Apple's workout route view uses `MKMapView`
 (`Strand/Screens/WorkoutDetailView.swift`), which can load map data for the displayed region.
@@ -179,10 +179,11 @@ manual button then remains the only way NOOP touches the network for this.
 Code: `Strand/System/UpdateChecker.swift` + `Strand/System/UpdateAvailability.swift` (Swift),
 `com.noop.update.UpdateCheck` + `com.noop.update.UpdateAvailability` (Android).
 
-### 1.1d Self-hosted push (Experimental, Android, off by default)
+### 1.1d Self-hosted push (Experimental, Android and iOS, off by default)
 
 Self-hosted push keeps a fresh one-way copy of selected rows on a machine the user controls. It is
-not a NOOP cloud, account, restore path, or two-way sync:
+not a NOOP cloud, account, restore path, or two-way sync. The points below describe Android; where iOS
+differs is listed after them:
 
 - **Off until configured.** No endpoint means the worker does not send. The user supplies both the
   HTTP(S) URL and bearer token; NOOP operates no intermediary or receiver.
@@ -211,7 +212,13 @@ not a NOOP cloud, account, restore path, or two-way sync:
   hostnames are rejected, so DNS cannot move an allowed local URL to a public address. Even on an
   allowed IP, HTTP exposes the token and batch contents locally, so HTTPS remains preferable.
 
-The repository ships the Android client and protocol document, not a server. The feature remains
+**On iOS** the same boundary holds (off until configured, outside BLE sync, one-way, nothing read back)
+with a smaller client. It sends only the daily scores, sleep sessions and workouts (with their notes,
+without routes) of the last 14 days, after an analysis pass and at most every five minutes, or on
+**Export now**. It uses any network, accepts only HTTPS, refuses redirects, and keeps the bearer token in
+the Keychain on this device only. **Test connection** sends no health data.
+
+The repository ships the clients and the protocol document, not a server. The feature remains
 Experimental and default-off under the boundary in [`SCOPE.md`](SCOPE.md).
 
 ### 1.2 The macOS sandbox (and what it means for the AI Coach and the Oura import)
@@ -605,7 +612,7 @@ dedicated source id `nutrition-csv`, alongside your other metrics and entirely o
   Keychain.
 - **No telemetry / analytics / crash reporting.** No third-party SDKs of that kind.
 - **No NOOP cloud, account sync, or operated remote backup.** The Oura history import (§1.1b) is
-  **inbound only**. Android self-hosted push (§1.1d) is the sole standing outbound export: off by
+  **inbound only**. Self-hosted push (§1.1d) is the sole standing outbound export: off by
   default, one-way, and directed only to the endpoint the user configured and owns.
 - **No advertising identifiers, no tracking.**
 - **No WHOOP account or API credentials.** NOOP talks only to the strap over local

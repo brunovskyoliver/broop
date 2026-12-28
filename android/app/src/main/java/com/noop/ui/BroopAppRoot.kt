@@ -96,7 +96,8 @@ internal object BroopNavigation {
         "insightsHub" to "insights_hub", "intelligence" to "intelligence", "fusedRecord" to "fused_record",
         "coach" to "coach", "alarms" to "smart_alarm", "settings" to "settings", "devices" to "devices",
         "appleHealth" to "apple_health", "miBand" to "mi_band", "dataSources" to "data_sources",
-        "backupSync" to "backup_sync", "shortcutsExport" to "shortcuts_export", "noopLimitations" to "noop_limitations",
+        "backupSync" to "backup_sync", "shortcutsExport" to "shortcuts_export",
+        "selfHostedPush" to "self_hosted_push", "noopLimitations" to "noop_limitations",
         "automations" to "automations", "siriShortcuts" to "android_shortcuts", "powerSaving" to "power_saving",
         "testCentre" to "test_centre",     )
 

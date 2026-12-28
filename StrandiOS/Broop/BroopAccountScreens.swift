@@ -16,6 +16,7 @@ struct BroopAccountScreens: View {
         case .dataSources: BroopAccountDataSourcesView()
         case .backupSync: BroopAccountBackupSyncView()
         case .shortcutsExport: BroopAccountShortcutsExportView()
+        case .selfHostedPush: BroopAccountPushView()
         case .noopLimitations: BroopAccountLimitationsView()
         case .automations: BroopAccountAutomationsView()
         case .siriShortcuts: BroopAccountSiriView()
