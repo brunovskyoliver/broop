@@ -1201,6 +1201,19 @@ extension WhoopStore {
         migrator.registerMigration("v52-raw-chunk") { db in
             try RawColdTier.createSchema(db)
         }
+        // The wearer's answer about what a detected session was. See `WorkoutTypeLabel`.
+        migrator.registerMigration("v53-workout-type-label") { db in
+            try db.create(table: "workoutTypeLabel") { t in
+                t.column("deviceId", .text).notNull()
+                t.column("startTs", .integer).notNull()
+                t.column("endTs", .integer).notNull()
+                t.column("sport", .text)
+                t.column("suggestedClass", .text)
+                t.column("suggestedClassConfidence", .double)
+                t.column("labelledAt", .integer).notNull()
+                t.primaryKey(["deviceId", "startTs"])
+            }
+        }
         return migrator
     }
 }

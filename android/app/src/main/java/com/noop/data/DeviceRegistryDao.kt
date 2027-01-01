@@ -112,6 +112,7 @@ interface DeviceRegistryDao {
     @Query("DELETE FROM liveSession WHERE deviceId = :deviceId") suspend fun deleteLiveSessionsFor(deviceId: String)
     @Query("DELETE FROM dismissedWorkout WHERE deviceId = :deviceId") suspend fun deleteDismissedWorkoutsFor(deviceId: String)
     @Query("DELETE FROM dismissedSleep WHERE deviceId = :deviceId") suspend fun deleteDismissedSleepsFor(deviceId: String)
+    @Query("DELETE FROM workoutTypeLabel WHERE deviceId = :deviceId") suspend fun deleteWorkoutTypeLabelsFor(deviceId: String)
     // v46-lift-log: the five strength-log tables, including the CHILD rows. `liftProgramItem` and
     // `liftSet` join to their parents by id rather than by a foreign key, so deleting only the parents
     // would strip the programs and sessions and leave every logged set behind — the same shape as the
@@ -161,6 +162,7 @@ interface DeviceRegistryDao {
     @Query("UPDATE OR IGNORE liveSession SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyLiveSessions(from: String, to: String)
     @Query("UPDATE OR IGNORE dismissedWorkout SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyDismissedWorkouts(from: String, to: String)
     @Query("UPDATE OR IGNORE dismissedSleep SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyDismissedSleeps(from: String, to: String)
+    @Query("UPDATE OR IGNORE workoutTypeLabel SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyWorkoutTypeLabels(from: String, to: String)
     @Query("UPDATE OR IGNORE liftExercise SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyLiftExercises(from: String, to: String)
     @Query("UPDATE OR IGNORE liftProgram SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyLiftPrograms(from: String, to: String)
     @Query("UPDATE OR IGNORE liftProgramItem SET deviceId = :to WHERE deviceId = :from") suspend fun reKeyLiftProgramItems(from: String, to: String)

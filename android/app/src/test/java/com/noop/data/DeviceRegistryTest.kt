@@ -120,6 +120,7 @@ class DeviceRegistryTest {
         override suspend fun deleteLiveSessionsFor(deviceId: String) { deletedTables += "liveSession" to deviceId }
         override suspend fun deleteDismissedWorkoutsFor(deviceId: String) { deletedTables += "dismissedWorkout" to deviceId }
         override suspend fun deleteDismissedSleepsFor(deviceId: String) { deletedTables += "dismissedSleep" to deviceId }
+        override suspend fun deleteWorkoutTypeLabelsFor(deviceId: String) { deletedTables += "workoutTypeLabel" to deviceId }
         override suspend fun deleteLiftExercisesFor(deviceId: String) { deletedTables += "liftExercise" to deviceId }
         override suspend fun deleteLiftProgramsFor(deviceId: String) { deletedTables += "liftProgram" to deviceId }
         override suspend fun deleteLiftProgramItemsFor(deviceId: String) { deletedTables += "liftProgramItem" to deviceId }
@@ -160,6 +161,7 @@ class DeviceRegistryTest {
         override suspend fun reKeyLiveSessions(from: String, to: String) {}
         override suspend fun reKeyDismissedWorkouts(from: String, to: String) {}
         override suspend fun reKeyDismissedSleeps(from: String, to: String) {}
+        override suspend fun reKeyWorkoutTypeLabels(from: String, to: String) {}
         override suspend fun reKeyLiftExercises(from: String, to: String) {}
         override suspend fun reKeyLiftPrograms(from: String, to: String) {}
         override suspend fun reKeyLiftProgramItems(from: String, to: String) {}
@@ -328,7 +330,7 @@ class DeviceRegistryTest {
             "event", "battery", "dailyMetric", "sleepSession",
             "journal", "workout", "appleDaily", "metricSeries", "dayOwnership",
             "scoreInputProvenance",
-            "sleepStateSample", "labMarker", "liveSession", "dismissedWorkout", "dismissedSleep",
+            "sleepStateSample", "labMarker", "liveSession", "dismissedWorkout", "dismissedSleep", "workoutTypeLabel",
             // v38-apple-step-hour: hourly Apple-Health steps. No Android importer writes this table, but a
             // `.noopbak` restored from iOS carries its rows — and THIS path is "Remove Apple Health
             // imported data", so leaving them behind would be the plainest form of the defect.

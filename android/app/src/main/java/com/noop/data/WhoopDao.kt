@@ -1324,6 +1324,14 @@ interface WhoopDao : DeviceRegistryDao {
     @Query("SELECT * FROM dismissedWorkout WHERE deviceId = :deviceId")
     suspend fun dismissedWorkouts(deviceId: String): List<DismissedWorkout>
 
+    /** Write one answer as given. Callers go through [WhoopRepository.recordWorkoutTypeLabel]. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWorkoutTypeLabel(row: WorkoutTypeLabel)
+
+    /** Answers about sessions starting in [from, to], oldest first. Swift twin: `WhoopStore.workoutTypeLabels(deviceId:from:to:)`. */
+    @Query("SELECT * FROM workoutTypeLabel WHERE deviceId = :deviceId AND startTs >= :from AND startTs <= :to ORDER BY startTs")
+    suspend fun workoutTypeLabels(deviceId: String, from: Long, to: Long): List<WorkoutTypeLabel>
+
     /** Record a deleted sleep night (#33). IGNORE so re-deleting the same night is a no-op. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertDismissedSleep(rows: List<DismissedSleep>)
