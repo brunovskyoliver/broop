@@ -7,7 +7,7 @@ import WhoopProtocol
 //
 // USAGE:  workoutbench --db /path/to/whoop.sqlite [--stream-device <id>] [--age <y>] [--hrmax <bpm>]
 //                       [--rest <bpm>] [--tz <identifier>] [--include-card-saved] [--list-unlabelled]
-//                       [--funnel] [--csv out.csv] [--labels labels.csv]
+//                       [--funnel] [--csv out.csv] [--labels labels.csv] [--training-dir dir]
 //
 // The database is never written to and never lives in this repository. Pass a COPY; never point this at
 // a device's live database.
@@ -28,6 +28,7 @@ struct Args {
     var listUnlabelled = false
     var funnel = false
     var csv: String?
+    var trainingDir: String?
     var labels: String?
     var from: String?
     var weight: Double?
@@ -47,6 +48,7 @@ while let k = it.next() {
     case "--list-unlabelled": a.listUnlabelled = true
     case "--funnel": a.funnel = true
     case "--csv": a.csv = it.next()
+    case "--training-dir": a.trainingDir = it.next()
     case "--labels": a.labels = it.next()
     case "--from": a.from = it.next()
     case "--weight": a.weight = Double(it.next() ?? "")
@@ -59,6 +61,7 @@ guard !a.db.isEmpty else {
     usage: workoutbench --db <sqlite> [--stream-device <id>] [--age <years>] [--hrmax <bpm>] [--rest <bpm>]
                         [--tz <identifier>] [--include-card-saved] [--list-unlabelled] [--funnel]
                         [--csv <path>] [--labels <csv>] [--from <yyyy-MM-dd>] [--weight <kg>] [--height <cm>]
+                        [--training-dir <dir>]
 
       --stream-device       deviceId the raw streams are stored under (default: the one with most HR rows)
       --age / --hrmax       HRmax the days are scored against: --hrmax, else Tanaka from --age, else the
@@ -78,6 +81,10 @@ guard !a.db.isEmpty else {
       --include-card-saved  also score rows saved from the suggestion card (manual rows that are a generic
                             "Workout" or still carry the classifier's class). They are the detector's own
                             output and inflate recall.
+      --training-dir        also write sessions.jsonl (every detected session with the full
+                            `WorkoutClassFeatures` and the classifier's answer) and labels.jsonl (every
+                            label that is not the detector's own output) for Tools/WorkoutModel. Keep the
+                            directory outside the repository: both files are health data.
     """)
     exit(2)
 }
@@ -120,6 +127,8 @@ struct Session {
     let conf: Double?
     var scores: [CoarseWorkoutClass: Double] = [:]
     var rest: Double? = nil
+    /// Share of the session's seconds holding a gravity sample, 0...1.
+    var motionCoverage = 0.0
     var features: WorkoutClassFeatures? = nil
     var verdict: WorkoutAutoSave.Verdict = .suggest
     var saved: Bool { if case .save = verdict { return true } else { return false } }
@@ -137,7 +146,8 @@ while Int(dayStart.timeIntervalSince1970) <= lastTs {
     let st = try db.streams(device: device, from: from, to: to)
     guard !st.hr.isEmpty else { continue }
     days += 1
-    let rest = a.rest ?? restByDay[key].map(Double.init)
+    // The day's own resting HR, else the latest one before it: the app's rule (`Repository.detectWorkouts`).
+    let rest = a.rest ?? (restByDay[key] ?? restByDay.filter { $0.key < key }.max { $0.key < $1.key }?.value).map(Double.init)
     var funnel: WorkoutDetector.DetectionFunnel?
     let found = WorkoutDetector.detect(hr: st.hr, gravity: st.grav, restingHR: rest, maxHR: maxHR,
                                        age: a.age, profile: profile, funnel: { funnel = $0 },
@@ -167,6 +177,8 @@ while Int(dayStart.timeIntervalSince1970) <= lastTs {
             feats = feat
         }
         sessions.append(Session(day: key, s: s, cls: cls, conf: conf, scores: scores, rest: rest ?? funnel?.restingHR,
+                                motionCoverage: Double(Set(st.grav.lazy.map(\.ts).filter { $0 >= s.start && $0 < s.end }).count)
+                                    / Double(max(1, s.end - s.start)),
                                 features: feats,
                                 verdict: WorkoutAutoSave.verdict(session: s, features: feat, prediction: pred)))
     }
@@ -194,6 +206,7 @@ if let path = a.labels {
         guard f.count >= 3, let s = ts(f[0]), let e = ts(f[1]), e > s else {
             FileHandle.standardError.write(Data("\(path):\(n + 1): expected start,end,sport\n".utf8)); exit(2)
         }
+        guard e > firstTs, s <= lastTs else { continue }   // the replay never looked at that time
         // Filed under the watch's trust level: a label file exists to carry another device's recording.
         var row = LabelRow(deviceId: "label-file", startTs: s, endTs: e, sport: f[2], source: "apple-health")
         if f.count >= 6, let avg = Double(f[3]), let mx = Double(f[4]), let kcal = Double(f[5]) {
@@ -348,4 +361,20 @@ if let path = a.csv {
     }
     try out.write(toFile: path, atomically: true, encoding: .utf8)
     print("\nwrote \(sessions.count) sessions to \(path)")
+}
+
+if let dir = a.trainingDir {
+    let enc = JSONEncoder()
+    enc.outputFormatting = [.sortedKeys]
+    func write(_ rows: [some Encodable], _ name: String) throws {
+        let text = try rows.map { String(decoding: try enc.encode($0), as: UTF8.self) + "\n" }.joined()
+        try text.write(toFile: (dir as NSString).appendingPathComponent(name), atomically: true, encoding: .utf8)
+        print("wrote \(rows.count) rows to \(name)")
+    }
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    try write(sessions.compactMap { s in s.features.map {
+        TrainingSession(day: s.day, start: s.s.start, end: s.s.end, motionCoverage: s.motionCoverage,
+                        heuristic: s.cls ?? "other", confidence: s.conf ?? 0, features: $0)
+    } }, "sessions.jsonl")
+    try write(TrainingLabel.all(stored: allLabels, confirmed: try db.confirmedTypes()), "labels.jsonl")
 }

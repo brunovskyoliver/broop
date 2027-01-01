@@ -1,6 +1,7 @@
 import Foundation
 import SQLite3
 import WhoopProtocol
+import WhoopStore
 
 /// Minimal read-only SQLite reader, the same shape as SleepBench's. Deliberately not GRDB: this tool must
 /// open a COPY of a device database at any schema version without running migrations against it. Opened
@@ -69,26 +70,74 @@ struct DayStreams {
 }
 
 extension ReadOnlyDB {
-    /// The `deviceId` holding the most HR rows: the strap whose streams a replay should read.
+    func hasTable(_ name: String) throws -> Bool {
+        var found = false
+        try query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = \(ReadOnlyDB.quoted(name))") { _ in found = true }
+        return found
+    }
+
+    /// The `deviceId` holding the most HR, packed hours included: the strap whose streams a replay reads.
     func busiestStreamDevice() throws -> String? {
+        let packed = try hasTable("rawChunk")
+            ? " UNION ALL SELECT deviceId, SUM(n) AS c FROM rawChunk WHERE stream = \(RawStream.hr.rawValue) GROUP BY deviceId" : ""
         var out: String?
-        try query("SELECT deviceId FROM hrSample GROUP BY deviceId ORDER BY COUNT(*) DESC LIMIT 1") {
-            out = ReadOnlyDB.str($0, 0)
-        }
+        try query("""
+            SELECT deviceId FROM (SELECT deviceId, COUNT(*) AS c FROM hrSample GROUP BY deviceId\(packed))
+            GROUP BY deviceId ORDER BY SUM(c) DESC, deviceId LIMIT 1
+            """) { out = ReadOnlyDB.str($0, 0) }
         return out
     }
 
     func hrRange(device: String) throws -> (Int, Int)? {
+        let d = ReadOnlyDB.quoted(device)
+        let packed = try hasTable("rawChunk")
+            ? " UNION ALL SELECT MIN(hourStart), MAX(maxTs) FROM rawChunk WHERE stream = \(RawStream.hr.rawValue) AND deviceId = \(d)" : ""
         var out: (Int, Int)?
-        try query("SELECT MIN(ts), MAX(ts) FROM hrSample WHERE deviceId = \(ReadOnlyDB.quoted(device))") {
+        try query("SELECT MIN(a), MAX(b) FROM (SELECT MIN(ts) AS a, MAX(ts) AS b FROM hrSample WHERE deviceId = \(d)\(packed))") {
             if !ReadOnlyDB.isNull($0, 0) { out = (ReadOnlyDB.int($0, 0), ReadOnlyDB.int($0, 1)) }
         }
         return out
     }
 
+    /// The packed hours of one stream that touch [from, to), decoded by the app's codec. Empty on a
+    /// database from before the packed tier.
+    private func packed(_ stream: RawStream, device: String, from: Int, to: Int) throws -> [RawChunkRows] {
+        guard try hasTable("rawChunk") else { return [] }
+        var blobs: [[UInt8]] = []
+        try query("""
+            SELECT data FROM rawChunk WHERE stream = \(stream.rawValue) AND deviceId = \(ReadOnlyDB.quoted(device))
+              AND hourStart > \(from - 3600) AND hourStart < \(to) ORDER BY hourStart
+            """) { s in
+            if let p = sqlite3_column_blob(s, 0) {
+                blobs.append([UInt8](UnsafeRawBufferPointer(start: p, count: Int(sqlite3_column_bytes(s, 0)))))
+            }
+        }
+        return try blobs.map { try RawChunkCodec.decode($0, stream: stream) }
+    }
+
+    /// Loose rows plus packed hours. A second is only ever in one of the two, so nothing is counted twice.
     func streams(device: String, from: Int, to: Int) throws -> DayStreams {
         var st = DayStreams()
         let w = "deviceId = \(ReadOnlyDB.quoted(device)) AND ts >= \(from) AND ts < \(to)"
+        let window = Int64(from)..<Int64(to)
+        func real(_ c: RawColumnValues, _ i: Int) -> Double { Double(bitPattern: UInt64(bitPattern: c.values[i])) }
+        for c in try packed(.hr, device: device, from: from, to: to) {
+            for i in 0..<c.count where window.contains(c.ts[i]) {
+                st.hr.append(HRSample(ts: Int(c.ts[i]), bpm: Int(c.columns[0].values[i])))
+            }
+        }
+        for c in try packed(.gravity, device: device, from: from, to: to) {
+            for i in 0..<c.count where window.contains(c.ts[i]) {
+                st.grav.append(GravitySample(ts: Int(c.ts[i]), x: real(c.columns[0], i), y: real(c.columns[1], i),
+                                             z: real(c.columns[2], i)))
+            }
+        }
+        for c in try packed(.steps, device: device, from: from, to: to) {
+            for i in 0..<c.count where window.contains(c.ts[i]) {
+                st.steps.append(StepSample(ts: Int(c.ts[i]), counter: Int(c.columns[0].values[i]),
+                                           activityClass: c.columns[1].isNull?[i] == true ? nil : Int(c.columns[1].values[i])))
+            }
+        }
         try query("SELECT ts, bpm FROM hrSample WHERE \(w) ORDER BY ts") {
             st.hr.append(HRSample(ts: ReadOnlyDB.int($0, 0), bpm: ReadOnlyDB.int($0, 1)))
         }
@@ -100,7 +149,19 @@ extension ReadOnlyDB {
             st.steps.append(StepSample(ts: ReadOnlyDB.int($0, 0), counter: ReadOnlyDB.int($0, 1),
                                        activityClass: ReadOnlyDB.isNull($0, 2) ? nil : ReadOnlyDB.int($0, 2)))
         }
+        st.hr.sort { $0.ts < $1.ts }; st.grav.sort { $0.ts < $1.ts }; st.steps.sort { $0.ts < $1.ts }
         return st
+    }
+
+    /// The wearer's own answers to "what was this?" (`workoutTypeLabel`). A nil sport means "not a workout".
+    /// Empty on a database from before that table.
+    func confirmedTypes() throws -> [(start: Int, end: Int, sport: String?)] {
+        guard try hasTable("workoutTypeLabel") else { return [] }
+        var out: [(start: Int, end: Int, sport: String?)] = []
+        try query("SELECT startTs, endTs, sport FROM workoutTypeLabel WHERE endTs > startTs ORDER BY labelledAt, startTs") {
+            out.append((ReadOnlyDB.int($0, 0), ReadOnlyDB.int($0, 1), ReadOnlyDB.str($0, 2)))
+        }
+        return out
     }
 
     /// Every stored workout that can serve as a label: anything the detector did not write itself. Rows
@@ -109,10 +170,11 @@ extension ReadOnlyDB {
         var out: [LabelRow] = []
         // A card-saved row is a manual row that is either the generic "Workout" or still carries the
         // classifier's class (newer builds store the suggested sport). The column postdates some
-        // database copies, so its presence is checked rather than assumed.
+        // database copies, so its presence is checked rather than assumed. A confidence on its own is a
+        // guess of "other", which the wearer may since have given a sport.
         var hasClass = false
         try query("PRAGMA table_info(workout)") { if ReadOnlyDB.str($0, 1) == "suggestedClass" { hasClass = true } }
-        let card = "source = 'manual' AND (sport = 'Workout'" + (hasClass ? " OR suggestedClass IS NOT NULL)" : ")")
+        let card = "source = 'manual' AND (sport = 'Workout'" + (hasClass ? " OR suggestedClass IS NOT NULL OR suggestedClassConfidence IS NOT NULL)" : ")")
         let sql = """
         SELECT deviceId, startTs, endTs, sport, source, (\(card)) FROM workout
         WHERE startTs < \(to) AND endTs > \(from) AND endTs > startTs
