@@ -235,10 +235,8 @@
     <string name="l10n_apple_health_screen_no_readings_recorded_05018b26">Keine Messwerte aufgezeichnet.</string>
     <string name="l10n_apple_health_screen_nothing_imported_yet_f457cdbe">Noch nichts Importiertes</string>
     <string name="l10n_apple_health_screen_reading_your_apple_health_history_1a3bf76d">Dein Apple-Health-Verlauf wird gelesen…</string>
-    <string name="l10n_auto_workout_nudge_dismiss_this_workout_suggestion_52ace8f3">Diesen Workout-Vorschlag verwerfen</string>
     <string name="l10n_auto_workout_nudge_looks_like_a_workout_e745e403">Sieht nach einem Workout aus</string>
     <string name="l10n_auto_workout_nudge_not_a_workout_15c5f784">Kein Workout</string>
-    <string name="l10n_auto_workout_nudge_save_it_01d23661">Sichern</string>
     <string name="l10n_automations_screen_automations_82542d6d">Automationen</string>
     <string name="l10n_automations_screen_battery_alerts_f3679d60">Akku-Hinweise</string>
     <string name="l10n_automations_screen_buzz_strength_e895f99e">Vibrationsstärke</string>
@@ -2264,9 +2262,6 @@
     <string name="today_not_connected">Nicht verbunden</string>
     <string name="today_should_you_push">Solltest du heute Gas geben?</string>
     <string name="today_training_read_explanation">Eine Trainingseinschätzung, unabhängig von deinem Charge-Wert.</string>
-    <string name="today_auto_workout_prompt_today">Sieht nach einem Training gegen %1$s–%2$s aus (Ø HF %3$d, %4$d Min.). Speichern?</string>
-    <string name="today_auto_workout_prompt_yesterday">Sieht nach einem Training gestern gegen %1$s–%2$s aus (Ø HF %3$d, %4$d Min.). Speichern?</string>
-    <string name="today_auto_workout_prompt_date">Sieht nach einem Training am %1$s gegen %2$s–%3$s aus (Ø HF %4$d, %5$d Min.). Speichern?</string>
     <string name="today_card_hrv">HRV</string>
     <string name="today_card_hrv_subtitle">Herzfrequenzvariabilität</string>
     <string name="today_card_resting_hr">Ruhepuls</string>
@@ -2926,4 +2921,6 @@
     <string name="accuracy_strength_effort">Effort misst die Herz-Kreislauf-Belastung. Protokolliere Sätze und Gewichte, um die Krafttrainingsbelastung zu erfassen.</string>
     <string name="energy_total_calories">Gesamtkalorien</string>
     <string name="energy_active_calories">Aktive Kalorien</string>
+    <string name="workout_type_question">Was war das?</string>
+    <string name="workout_type_saved">Workout gesichert</string>
 </resources>

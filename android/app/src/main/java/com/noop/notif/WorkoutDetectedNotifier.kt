@@ -14,7 +14,6 @@ import com.noop.NoopApplication
 import com.noop.R
 import com.noop.data.WhoopRepository
 import com.noop.analytics.WorkoutAutoSave
-import com.noop.ui.AutoWorkoutPrefs
 import com.noop.ui.NoopPrefs
 import com.noop.ui.WorkoutAutoDetect
 import com.noop.ui.WorkoutEditing
@@ -352,7 +351,7 @@ class WorkoutDetectedActionReceiver : BroadcastReceiver() {
                 when (action) {
                     WorkoutDetectedNotifier.ACTION_DELETE -> WorkoutAutoDetect.deleteAutoSaved(app, repo, strapId, start, end)
                     WorkoutDetectedNotifier.ACTION_SAVE -> WorkoutAutoDetect.saveSuggestion(app, repo, strapId, start, end)
-                    WorkoutDetectedNotifier.ACTION_NOT_WORKOUT -> AutoWorkoutPrefs.dismissSpan(app, start, end)
+                    WorkoutDetectedNotifier.ACTION_NOT_WORKOUT -> WorkoutAutoDetect.rejectSpan(app, repo, strapId, start, end)
                     else -> repo.dismissDetectedSpan(start, end, strapId)
                 }
             } finally {

@@ -2476,13 +2476,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Dismiss a detected bout ("not a workout") durably, then reload. */
-    fun dismissDetected(row: WorkoutRow) {
+    /**
+     * The wearer's answer about a saved row. The row takes the chosen sport but keeps the classifier's
+     * output, because its bounds are still the detector's. "Not a workout" removes it for good. Twin of
+     * Swift `Repository.answerType(_:_:)`.
+     */
+    fun answerWorkoutType(row: WorkoutRow, answer: WorkoutTypeAnswer) {
         viewModelScope.launch {
-            runCatching { repository.dismissDetected(row) }
-            loadWorkouts()
+            val sport = answer.sport
+            runCatching { repository.recordWorkoutType(row, sport, deviceId) }
+            when {
+                sport == null -> {
+                    AutoWorkoutPrefs.dismissSpan(appContext, row.startTs, row.endTs)
+                    deleteWorkout(row)
+                }
+                row.source.lowercase().endsWith("-noop") -> relabelDetected(row, sport)
+                sport != row.sport -> saveManualWorkout(row.copy(sport = sport), replacing = row)
+            }
         }
     }
+
+    /** The answer about an open suggestion: save it under the chosen type, or dismiss it. */
+    fun answerSuggestion(s: WorkoutAutoDetect.Suggestion, answer: WorkoutTypeAnswer) {
+        val sport = answer.sport
+        // Saved under the ACTIVE strap id, which is what the Workouts union reads (#200/#814).
+        val row = sport?.let { WorkoutAutoDetect.buildRow(s, deviceId)?.copy(sport = it) }
+        viewModelScope.launch {
+            runCatching {
+                if (row != null) repository.recordWorkoutType(row, sport, deviceId)
+                else if (sport == null) WorkoutAutoDetect.rejectSpan(
+                    appContext, repository, deviceId, s.startSec, s.endSec, s.suggestedClass, s.suggestedClassConfidence)
+            }
+        }
+        if (row != null) saveManualWorkout(row)
+    }
+
+    /** True while [row] carries only the detector's guess. */
+    suspend fun isAwaitingType(row: WorkoutRow): Boolean = WhoopRepository.isTypeGuess(row) &&
+        repository.workoutTypeLabelsUnion(deviceId, row.startTs, row.startTs).isEmpty()
 
     /** Delete one workout (manual delete, or durable dismiss for a detected bout), then reload. */
     fun deleteWorkout(row: WorkoutRow) {

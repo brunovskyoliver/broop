@@ -218,10 +218,8 @@
     <string name="l10n_apple_health_screen_no_readings_recorded_05018b26">Nie zapisano żadnych odczytów.</string>
     <string name="l10n_apple_health_screen_nothing_imported_yet_f457cdbe">Jeszcze nic nie zaimportowano</string>
     <string name="l10n_apple_health_screen_reading_your_apple_health_history_1a3bf76d">Czytanie historii Apple Health…</string>
-    <string name="l10n_auto_workout_nudge_dismiss_this_workout_suggestion_52ace8f3">Odrzuć tę sugestię dotyczącą treningu</string>
     <string name="l10n_auto_workout_nudge_looks_like_a_workout_e745e403">Wygląda jak trening</string>
     <string name="l10n_auto_workout_nudge_not_a_workout_15c5f784">Nie trening</string>
-    <string name="l10n_auto_workout_nudge_save_it_01d23661">Zapisz to</string>
     <string name="l10n_automations_screen_automations_82542d6d">Automatyka</string>
     <string name="l10n_automations_screen_battery_alerts_f3679d60">Alerty dotyczące baterii</string>
     <string name="l10n_automations_screen_buzz_strength_e895f99e">Siła szumu</string>
@@ -2249,9 +2247,6 @@
     <string name="today_not_connected">Brak połączenia</string>
     <string name="today_should_you_push">Czy dziś warto dać z siebie więcej?</string>
     <string name="today_training_read_explanation">Ocena treningowa niezależna od wyniku Energii.</string>
-    <string name="today_auto_workout_prompt_today">Wygląda na trening około %1$s–%2$s (śr. tętno %3$d, %4$d min). Zapisać?</string>
-    <string name="today_auto_workout_prompt_yesterday">Wygląda na wczorajszy trening około %1$s–%2$s (śr. tętno %3$d, %4$d min). Zapisać?</string>
-    <string name="today_auto_workout_prompt_date">Wygląda na trening %1$s około %2$s–%3$s (śr. tętno %4$d, %5$d min). Zapisać?</string>
     <string name="today_card_hrv">Zmienność rytmu serca</string>
     <string name="today_card_hrv_subtitle">Zmienność rytmu serca</string>
     <string name="today_card_resting_hr">Tętno spoczynkowe</string>
@@ -2929,4 +2924,6 @@
     <string name="accuracy_strength_effort">Effort mierzy obciążenie układu krążenia. Zapisuj serie i ciężary, aby śledzić obciążenie treningu siłowego.</string>
     <string name="energy_total_calories">Kalorie łącznie</string>
     <string name="energy_active_calories">Aktywne kalorie</string>
+    <string name="workout_type_question">Co to było?</string>
+    <string name="workout_type_saved">Trening zapisany</string>
 </resources>

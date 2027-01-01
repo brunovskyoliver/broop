@@ -24,6 +24,7 @@ class WorkoutTypeLabelTest {
                     stored[row.deviceId to row.startTs] = row
                     Unit
                 }
+                "upsertWorkouts", "deleteWorkoutByKey", "deleteWorkoutsBySport", "insertDismissed" -> Unit
                 else -> throw UnsupportedOperationException(method.name)
             }
         } as WhoopDao,
@@ -44,5 +45,44 @@ class WorkoutTypeLabelTest {
         repo.recordWorkoutTypeLabel(label("Walking"))
         repo.recordWorkoutTypeLabel(label(null, "walk", 0.5, at = 2))
         assertEquals(listOf(label(null, "walk", 0.5, at = 2)), stored.values.toList())
+    }
+
+    private val guessed = WorkoutRow("a", 100, 700, "Strength Training", "manual",
+                                     suggestedClass = "strength", suggestedClassConfidence = 0.3)
+
+    /** Edits answer too, twice in a row, and the first guess survives both. */
+    @Test
+    fun changingTheSportInTheEditDialogIsAnAnswer() = runBlocking {
+        val first = guessed.copy(sport = "Rowing", suggestedClass = null, suggestedClassConfidence = null)
+        repo.saveManualWorkout(first, replacing = guessed)
+        repo.saveManualWorkout(first.copy(sport = "Running"), replacing = first)
+        val label = stored.values.single()
+        assertEquals(listOf("Running", "strength", 0.3), listOf(label.sport, label.suggestedClass, label.suggestedClassConfidence))
+    }
+
+    @Test
+    fun typedWorkoutsAndEditsThatNameNoTypeAreNotAnswers() = runBlocking {
+        val typed = guessed.copy(sport = "Running", suggestedClass = null, suggestedClassConfidence = null)
+        repo.saveManualWorkout(typed.copy(sport = "Walking"), replacing = typed)
+        repo.saveManualWorkout(guessed.copy(sport = "Workout"), replacing = guessed)
+        assertEquals(emptyList<WorkoutTypeLabel>(), stored.values.toList())
+    }
+
+    @Test
+    fun relabellingALegacyDetectedRowIsAnAnswer() = runBlocking {
+        repo.relabelDetected(guessed.copy(deviceId = "a-noop", sport = "detected", source = "a-noop", suggestedClass = "walk"),
+                             "Running", strapDeviceId = "a")
+        val label = stored.values.single()
+        assertEquals(listOf("a", "Running", "walk"), listOf(label.deviceId, label.sport, label.suggestedClass))
+    }
+
+    /** A guess of "other" has no class, only a confidence. Imports and typed rows are never guesses. */
+    @Test
+    fun whatCountsAsAGuess() {
+        assertEquals(true, WhoopRepository.isTypeGuess(guessed))
+        assertEquals(true, WhoopRepository.isTypeGuess(guessed.copy(suggestedClass = null)))
+        assertEquals(true, WhoopRepository.isTypeGuess(guessed.copy(source = "a-noop", suggestedClass = null, suggestedClassConfidence = null)))
+        assertEquals(false, WhoopRepository.isTypeGuess(guessed.copy(suggestedClass = null, suggestedClassConfidence = null)))
+        assertEquals(false, WhoopRepository.isTypeGuess(guessed.copy(source = "apple-health")))
     }
 }

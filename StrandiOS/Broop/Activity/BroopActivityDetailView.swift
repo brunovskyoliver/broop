@@ -12,7 +12,7 @@ struct BroopActivityRowActions {
     var edit: (WorkoutRow) -> Void
     var duplicate: (WorkoutRow) -> Void
     var relabel: (WorkoutRow, String) -> Void
-    var dismissDetected: (WorkoutRow) -> Void
+    var answerType: (WorkoutRow, WorkoutTypeAnswer) -> Void
     var delete: (WorkoutRow) -> Void
 
     static let relabelSports = ["Running", "Walking", "Cycling", "Strength Training", "Swimming", "Rowing",
@@ -29,7 +29,7 @@ struct BroopActivityRowActions {
             }
             Button("Edit details…") { edit(row) }
             Divider()
-            Button("Dismiss (not a workout)", role: .destructive) { dismissDetected(row); afterDestructive() }
+            Button("Dismiss (not a workout)", role: .destructive) { answerType(row, .notWorkout); afterDestructive() }
         case .manual:
             Button("Edit…") { edit(row) }
             Divider()
@@ -64,6 +64,7 @@ struct BroopActivityDetailView: View {
     @State private var loaded = false
     @State private var hrCoverage: HRInputCoverage?
     @State private var exportingRoute = false
+    @State private var asksType = false
 
     private var effortScale: EffortScale { UnitPrefs.resolveEffortScale(effortScaleRaw) }
     private var distanceSystem: UnitSystem {
@@ -76,6 +77,15 @@ struct BroopActivityDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header.padding(.horizontal, BroopMetrics.page).padding(.top, 6)
                 chips.padding(.horizontal, BroopMetrics.page).padding(.top, 12)
+                if asksType {
+                    BroopWorkoutTypeQuestion(guess: row.suggestedClass) { answer in
+                        asksType = false
+                        actions.answerType(row, answer)
+                        // This screen holds the row it was opened with, so it closes when that row is replaced.
+                        if answer.sport != row.sport { dismiss() }
+                    }
+                    .padding(.horizontal, BroopMetrics.page).padding(.top, 20)
+                }
                 headline.padding(.horizontal, BroopMetrics.page).padding(.top, 20)
                 chart.padding(.top, 26)
                 coverageNote.padding(.horizontal, BroopMetrics.page).padding(.top, BroopMetrics.section)
@@ -501,6 +511,7 @@ struct BroopActivityDetailView: View {
     // MARK: Load (the WorkoutDetailView load, unchanged)
 
     private func load() async {
+        asksType = await repo.isAwaitingType(row)
         let routePoints: [RouteMath.LatLng] = {
             guard let r = RouteStore.load(startTs: row.startTs, sport: row.sport) else { return [] }
             let pts = RouteMath.decode(r.polyline)

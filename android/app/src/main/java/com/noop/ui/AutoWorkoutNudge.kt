@@ -1,23 +1,15 @@
 package com.noop.ui
 
 import com.noop.R
-import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,21 +22,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.noop.analytics.AutoWorkoutDetector
 import com.noop.analytics.AutoWorkoutDetectorTrace
 import com.noop.data.DailyMetric
 import com.noop.data.WorkoutRow
-import com.noop.ingest.ActivityFileImporter
-import com.noop.ingest.LiftingImporter
-import kotlinx.coroutines.launch
+import com.noop.notif.WorkoutDetectedPolicy
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.Locale
 
 /**
  * AutoWorkoutNudge — the NON-DESTRUCTIVE "looks like a workout" Today card (MVP auto-detect, opt-in).
@@ -98,23 +85,6 @@ internal fun autoDetectShadowPolicies(): List<Double> =
         .distinct()
         .sorted()
 
-private sealed interface AutoWorkoutDay {
-    data object Today : AutoWorkoutDay
-    data object Yesterday : AutoWorkoutDay
-    data class OnDate(val epochSec: Long) : AutoWorkoutDay
-}
-
-private fun autoWorkoutDay(epochSec: Long): AutoWorkoutDay {
-    val zone = ZoneId.systemDefault()
-    val day = Instant.ofEpochSecond(epochSec).atZone(zone).toLocalDate()
-    val today = LocalDate.now(zone)
-    return when (day) {
-        today -> AutoWorkoutDay.Today
-        today.minusDays(1) -> AutoWorkoutDay.Yesterday
-        else -> AutoWorkoutDay.OnDate(epochSec)
-    }
-}
-
 @Composable
 fun AutoWorkoutNudgeCard(
     viewModel: AppViewModel,
@@ -126,112 +96,61 @@ fun AutoWorkoutNudgeCard(
     val enabled = remember { NoopPrefs.autoDetectWorkouts(context) }
     if (!enabled) return
 
-    // The single surfaced candidate (null = nothing to suggest). Re-scanned whenever the day data grows.
-    var candidate by remember { mutableStateOf<WorkoutAutoDetect.Suggestion?>(null) }
-    // Hide immediately on Save/X without waiting for the next reload (mirrors iOS `handledThisSession`).
-    var handledThisSession by remember { mutableStateOf(false) }
+    // One session at a time: the newest open suggestion, else the newest saved one still on a guess.
+    var suggestion by remember { mutableStateOf<WorkoutAutoDetect.Suggestion?>(null) }
+    var saved by remember { mutableStateOf<WorkoutRow?>(null) }
+    // Starts answered on this screen. The write runs on the ViewModel's scope and may land after the next
+    // scan, so an answered session is also skipped here. Every answer triggers a scan for the next one.
+    var answered by remember { mutableStateOf(emptySet<Long>()) }
 
-    // Re-scan after Today appears / when the data refreshes (days = the recompute trigger; the Android
-    // analog of the iOS refreshSeq). All reads + detection run off the main thread. Mirrors `reload()`.
-    LaunchedEffect(days, enabled) {
-        val next = runCatching { autoDetectCandidate(viewModel, context, days) }.getOrNull()
-        // A fresh scan that surfaces a DIFFERENT window resets the session guard so a new bout can show.
-        if (next != candidate) handledThisSession = false
-        candidate = next
+    LaunchedEffect(days, enabled, answered) {
+        suggestion = runCatching { autoDetectCandidate(viewModel, context, days, answered) }.getOrNull()
+        saved = if (suggestion != null) null else runCatching {
+            WorkoutAutoDetect.awaitingType(viewModel.repo, viewModel.deviceId).firstOrNull { it.startTs !in answered }
+        }.getOrNull()
     }
 
-    val w = candidate
-    if (handledThisSession || w == null) return
+    val w = suggestion
+    val row = saved
+    val start = w?.startSec ?: row?.startTs ?: return
+    if (start in answered) return
+    val end = w?.endSec ?: row?.endTs ?: return
+    val guess = if (w != null) w.suggestedClass else row?.suggestedClass
     val timeFormatter = remember(locale) {
         DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).withZone(ZoneId.systemDefault())
     }
-    val startTime = timeFormatter.format(Instant.ofEpochSecond(w.startSec))
-    val endTime = timeFormatter.format(Instant.ofEpochSecond(w.endSec))
-    val prompt = when (val day = autoWorkoutDay(w.startSec)) {
-        AutoWorkoutDay.Today -> uiString(R.string.today_auto_workout_prompt_today, startTime, endTime, w.avgBpm, w.durationMin)
-        AutoWorkoutDay.Yesterday -> uiString(R.string.today_auto_workout_prompt_yesterday, startTime, endTime, w.avgBpm, w.durationMin)
-        is AutoWorkoutDay.OnDate -> {
-            val dateFormatter = remember(locale) {
-                DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).withZone(ZoneId.systemDefault())
-            }
-            uiString(
-                R.string.today_auto_workout_prompt_date,
-                dateFormatter.format(Instant.ofEpochSecond(day.epochSec)), startTime, endTime, w.avgBpm, w.durationMin,
-            )
-        }
+    val dateFormatter = remember(locale) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).withZone(ZoneId.systemDefault())
     }
+    val from = Instant.ofEpochSecond(start)
+    val metrics = WorkoutDetectedPolicy.metricsText(
+        WorkoutDetectedPolicy.Candidate(startTs = start, endTs = end, avgHr = w?.avgBpm ?: row?.avgHr, maxHr = null))
+    val times = timeFormatter.format(from) + "–" + timeFormatter.format(Instant.ofEpochSecond(end))
+    val whenLine = listOf(dateFormatter.format(from), times, metrics).joinToString(" · ")
 
     NoopCard(tint = Palette.accent) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.DirectionsRun,
-                        contentDescription = null,
-                        tint = Palette.accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(uiString(R.string.l10n_auto_workout_nudge_looks_like_a_workout_e745e403), style = NoopType.headline, color = Palette.textPrimary)
-                }
-                // Standard × dismiss → record the window durably so it never re-prompts.
-                IconButton(
-                    onClick = {
-                        AutoWorkoutPrefs.dismissSpan(context, w.startSec, w.endSec)
-                        handledThisSession = true
-                        candidate = null
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(Metrics.iconButton)
-                        .semantics { contentDescription = uiString(R.string.l10n_auto_workout_nudge_dismiss_this_workout_suggestion_52ace8f3) },
-                ) {
-                    Icon(
-                        Icons.Filled.Close,
-                        contentDescription = null,
-                        tint = Palette.textTertiary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.AutoMirrored.Filled.DirectionsRun,
+                    contentDescription = null,
+                    tint = Palette.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (w != null) uiString(R.string.l10n_auto_workout_nudge_looks_like_a_workout_e745e403)
+                    else uiString(R.string.workout_type_saved),
+                    style = NoopType.headline, color = Palette.textPrimary,
+                )
             }
-            Text(
-                prompt,
-                style = NoopType.footnote,
-                color = Palette.textSecondary,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(
-                    onClick = {
-                        // The manual row over the exact detected window with everything the detector
-                        // computed, under the suggested sport (twin of iOS `buildRow(fromSuggestion:)`).
-                        // Saved under the ACTIVE strap id (what the Workouts union reads, #200/#814).
-                        val row = WorkoutAutoDetect.buildRow(w, viewModel.deviceId)
-                        // #214 ROOT CAUSE: save on the ViewModel's scope, NOT the card's. Setting
-                        // handledThisSession=true removes this card from composition immediately (see the
-                        // `return` gate above), which CANCELS its rememberCoroutineScope — so the old
-                        // `scope.launch { saveManualWorkout }` was killed before the suspend DB write
-                        // committed. The workout never saved and the card kept re-prompting. viewModel
-                        // .saveManualWorkout runs on viewModelScope (survives) + reloads the list itself.
-                        if (row != null) viewModel.saveManualWorkout(row)
-                        handledThisSession = true
-                        candidate = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Palette.accent, contentColor = Palette.surfaceBase,
-                    ),
-                ) { Text(uiString(R.string.l10n_auto_workout_nudge_save_it_01d23661)) }
-
-                OutlinedButton(
-                    onClick = {
-                        AutoWorkoutPrefs.dismissSpan(context, w.startSec, w.endSec)
-                        handledThisSession = true
-                        candidate = null
-                    },
-                ) { Text(uiString(R.string.l10n_auto_workout_nudge_not_a_workout_15c5f784), color = Palette.textSecondary) }
+            Text(whenLine, style = NoopType.footnote, color = Palette.textSecondary)
+            WorkoutTypeQuestion(guess = guess) { answer ->
+                // #214: the write belongs to the ViewModel's scope. This card leaves composition at once,
+                // which cancels its own scope before a suspend write could commit.
+                if (w != null) viewModel.answerSuggestion(w, answer)
+                else if (row != null) viewModel.answerWorkoutType(row, answer)
+                answered = answered + start
             }
         }
     }
@@ -247,11 +166,13 @@ private suspend fun autoDetectCandidate(
     viewModel: AppViewModel,
     context: android.content.Context,
     days: List<DailyMetric>,
+    answered: Set<Long>,
 ): WorkoutAutoDetect.Suggestion? {
     if (com.noop.testcentre.TestCentre.from(context).active(com.noop.testcentre.TestDomain.WORKOUTS)) {
         runCatching { logAutoDetectShadow(viewModel, context, days) }
     }
-    return WorkoutAutoDetect.openSuggestions(context, viewModel.repo, viewModel.deviceId, days).firstOrNull()
+    return WorkoutAutoDetect.openSuggestions(context, viewModel.repo, viewModel.deviceId, days)
+        .firstOrNull { it.startSec !in answered }
 }
 
 /** Workouts & GPS test mode: the old detector's trace and shadow comparison, as diagnostics only. */

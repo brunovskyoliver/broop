@@ -1708,6 +1708,7 @@ class WhoopRepository(
     suspend fun saveManualWorkout(row: WorkoutRow, replacing: WorkoutRow? = null) {
         if (replacing != null && replacing.source.lowercase().endsWith("-noop")) {
             dao.upsertWorkouts(listOf(row))
+            recordTypeEdit(replacing, row)
             dismissDetected(replacing)
             return
         }
@@ -1715,6 +1716,7 @@ class WhoopRepository(
             // A failed insert must not erase history. If the later delete fails, retaining both rows is
             // safer and recoverable; the caller can retry the edit.
             dao.upsertWorkouts(listOf(row))
+            recordTypeEdit(replacing, row)
             dao.deleteWorkoutByKey(replacing.deviceId, replacing.startTs, replacing.sport)
             return
         }
@@ -1735,7 +1737,30 @@ class WhoopRepository(
         val manual = row.copy(deviceId = strapDeviceId, sport = trimmed, source = "manual",
                               suggestedClass = null, suggestedClassConfidence = null)
         dao.upsertWorkouts(listOf(manual))
+        recordWorkoutType(row, trimmed, strapDeviceId)
         dismissDetected(row)
+    }
+
+    /** Record the wearer's answer about [row]: a stored sport name, or null for "not a workout". */
+    suspend fun recordWorkoutType(row: WorkoutRow, sport: String?, strapDeviceId: String) =
+        recordWorkoutTypeLabel(
+            WorkoutTypeLabel(strapDeviceId, row.startTs, row.endTs, sport, row.suggestedClass,
+                             row.suggestedClassConfidence, System.currentTimeMillis() / 1000L),
+        )
+
+    /**
+     * Changing the sport in the edit dialog is an answer too, when the type was the detector's or was
+     * answered before. A generic sport names no type, so it is not one. Twin of Swift `recordTypeEdit`.
+     */
+    private suspend fun recordTypeEdit(old: WorkoutRow, row: WorkoutRow) {
+        if (old.sport == row.sport || row.sport == "Workout" || row.sport == "Activity") return
+        val known = dao.workoutTypeLabels(row.deviceId, old.startTs, old.startTs).firstOrNull()
+        if (known == null && !isTypeGuess(old)) return
+        recordWorkoutType(
+            row.copy(suggestedClass = known?.suggestedClass ?: old.suggestedClass,
+                     suggestedClassConfidence = known?.suggestedClassConfidence ?: old.suggestedClassConfidence),
+            row.sport, row.deviceId,
+        )
     }
 
     /**
@@ -1762,6 +1787,8 @@ class WhoopRepository(
     suspend fun dismissDetectedSpan(startTs: Long, endTs: Long, strapDeviceId: String = "my-whoop") {
         if (endTs <= startTs) return
         val computedId = computedDeviceId(strapDeviceId)
+        recordWorkoutTypeLabel(
+            WorkoutTypeLabel(strapDeviceId, startTs, endTs, null, null, null, System.currentTimeMillis() / 1000L))
         dao.insertDismissed(listOf(DismissedWorkout(computedId, startTs, endTs)))
         val rows = detectedWorkoutsUnion(strapDeviceId, startTs - 86_400L, endTs + 86_400L)
             .filter { it.sport == "detected" && it.startTs < endTs && startTs < it.endTs }
@@ -2574,6 +2601,14 @@ class WhoopRepository(
     suspend fun latestBattery(deviceId: String): BatterySample? = dao.latestBattery(deviceId)
 
     companion object {
+        /**
+         * True for a row whose type came from the detector: a legacy detected bout, or a manual row that
+         * still carries the classifier's output. The confidence counts on its own because a guess of
+         * "other" has no class. Twin of Swift `WorkoutTypeAnswer.isGuess`.
+         */
+        fun isTypeGuess(row: WorkoutRow): Boolean = row.source.lowercase().endsWith("-noop") ||
+            (row.source.lowercase() == "manual" && (row.suggestedClass != null || row.suggestedClassConfidence != null))
+
         /** A workout row is STRAP-NATIVE when NOOP recorded/scored it from a strap trace: a "manual"
          *  session or a detected bout (source "<id>-noop"). Everything else (Apple Health / Health Connect /
          *  WHOOP CSV / activity file) is IMPORTED and carries its own avg/max. Single source of truth for the

@@ -53,10 +53,8 @@
     <string name="l10n_apple_health_screen_no_readings_recorded_05018b26">Aucune lecture enregistrée.</string>
     <string name="l10n_apple_health_screen_nothing_imported_yet_f457cdbe">Rien encore importé</string>
     <string name="l10n_apple_health_screen_reading_your_apple_health_history_1a3bf76d">Lecture de votre historique Apple Santé…</string>
-    <string name="l10n_auto_workout_nudge_dismiss_this_workout_suggestion_52ace8f3">Ignorer cette suggestion d\'entraînement</string>
     <string name="l10n_auto_workout_nudge_looks_like_a_workout_e745e403">Ressemble à un entraînement</string>
     <string name="l10n_auto_workout_nudge_not_a_workout_15c5f784">Pas un entraînement</string>
-    <string name="l10n_auto_workout_nudge_save_it_01d23661">Enregistrer</string>
     <string name="l10n_automations_screen_automations_82542d6d">Automatisations</string>
     <string name="l10n_automations_screen_battery_alerts_f3679d60">Alertes de batterie</string>
     <string name="l10n_automations_screen_buzz_strength_e895f99e">Intensité de vibration</string>
@@ -2250,9 +2248,6 @@
     <string name="today_not_connected">Non connecté</string>
     <string name="today_should_you_push">Faut-il intensifier aujourd’hui ?</string>
     <string name="today_training_read_explanation">Une évaluation d’entraînement, distincte de votre score de Charge.</string>
-    <string name="today_auto_workout_prompt_today">On dirait un entraînement vers %1$s–%2$s (FC moy. %3$d, %4$d min). L’enregistrer ?</string>
-    <string name="today_auto_workout_prompt_yesterday">Entraînement probable hier vers %1$s–%2$s (FC moy. %3$d, %4$d min). Enregistrer ?</string>
-    <string name="today_auto_workout_prompt_date">Entraînement probable le %1$s vers %2$s–%3$s (FC moy. %4$d, %5$d min). Enregistrer ?</string>
     <string name="today_card_hrv">VFC</string>
     <string name="today_card_hrv_subtitle">Variabilité de la fréquence cardiaque</string>
     <string name="today_card_resting_hr">FC au repos</string>
@@ -2912,4 +2907,6 @@
     <string name="accuracy_strength_effort">Effort mesure la charge cardiovasculaire. Notez les séries et les poids pour suivre la charge de musculation.</string>
     <string name="energy_total_calories">Calories totales</string>
     <string name="energy_active_calories">Calories actives</string>
+    <string name="workout_type_question">C’était quoi ?</string>
+    <string name="workout_type_saved">Entraînement enregistré</string>
 </resources>

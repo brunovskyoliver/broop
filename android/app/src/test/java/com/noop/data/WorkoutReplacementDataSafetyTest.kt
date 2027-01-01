@@ -10,6 +10,9 @@ class WorkoutReplacementDataSafetyTest {
 
     private data class Call(val name: String, val args: List<Any?>)
 
+    /** Choosing a type for a detected row also records the answer, after the replacement is durable. */
+    private val answer = listOf("workoutTypeLabels", "upsertWorkoutTypeLabel")
+
     private fun row(
         deviceId: String,
         sport: String,
@@ -53,7 +56,7 @@ class WorkoutReplacementDataSafetyTest {
         repo.saveManualWorkout(manual, replacing = legacy)
 
         assertEquals(
-            listOf("upsertWorkouts", "insertDismissed", "deleteWorkoutsBySport"),
+            listOf("upsertWorkouts", "workoutTypeLabels") + answer + listOf("insertDismissed", "deleteWorkoutsBySport"),
             calls.map { it.name },
         )
         assertEquals("whoop-archived-noop", calls.last().args[0])
@@ -67,14 +70,14 @@ class WorkoutReplacementDataSafetyTest {
         repo.relabelDetected(legacy, sport = "Running", strapDeviceId = "whoop-active")
 
         assertEquals(
-            listOf("upsertWorkouts", "insertDismissed", "deleteWorkoutsBySport"),
+            listOf("upsertWorkouts") + answer + listOf("insertDismissed", "deleteWorkoutsBySport"),
             calls.map { it.name },
         )
         assertEquals("whoop-archived-noop", calls.last().args[0])
         assertEquals("detected", calls.last().args[1])
         assertEquals(legacy.startTs, calls.last().args[2])
         @Suppress("UNCHECKED_CAST")
-        val marker = (calls[1].args[0] as List<DismissedWorkout>).single()
+        val marker = (calls.single { it.name == "insertDismissed" }.args[0] as List<DismissedWorkout>).single()
         assertEquals("whoop-archived-noop", marker.deviceId)
         assertEquals(legacy.startTs, marker.startTs)
         assertEquals(legacy.endTs, marker.endTs)
@@ -129,7 +132,8 @@ class WorkoutReplacementDataSafetyTest {
         calls += Call(method.name, args?.toList().orEmpty())
         when (method.name) {
             "upsertWorkouts" -> if (failUpsert) throw IllegalStateException("write failed") else Unit
-            "insertDismissed" -> Unit
+            "insertDismissed", "upsertWorkoutTypeLabel" -> Unit
+            "workoutTypeLabels" -> emptyList<WorkoutTypeLabel>()
             "deleteWorkoutsBySport" -> {
                 onDeleteBySport()
                 Unit
