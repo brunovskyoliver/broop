@@ -10,6 +10,10 @@ class WorkoutReplacementDataSafetyTest {
 
     private data class Call(val name: String, val args: List<Any?>)
 
+    /** The calls that touch workout history. Keeping the wearer's type answer reads and writes beside them. */
+    private fun List<Call>.history() = map { it.name }
+        .filter { it !in setOf("pairedDevices", "workoutTypeLabels", "upsertWorkoutTypeLabel") }
+
     private fun row(
         deviceId: String,
         sport: String,
@@ -41,7 +45,7 @@ class WorkoutReplacementDataSafetyTest {
 
         assertTrue("the failed replacement write must be reported", threw)
         assertTrue("the legacy row must not be deleted before replacement succeeds", legacyRowPresent)
-        assertEquals(listOf("upsertWorkouts"), calls.map { it.name })
+        assertEquals(listOf("upsertWorkouts"), calls.history())
     }
 
     @Test fun detectedReplacementWritesThenMarksAndDeletesTheOriginal() = runBlocking {
@@ -54,7 +58,7 @@ class WorkoutReplacementDataSafetyTest {
 
         assertEquals(
             listOf("upsertWorkouts", "insertDismissed", "deleteWorkoutsBySport"),
-            calls.map { it.name },
+            calls.history(),
         )
         assertEquals("whoop-archived-noop", calls.last().args[0])
     }
@@ -68,18 +72,18 @@ class WorkoutReplacementDataSafetyTest {
 
         assertEquals(
             listOf("upsertWorkouts", "insertDismissed", "deleteWorkoutsBySport"),
-            calls.map { it.name },
+            calls.history(),
         )
         assertEquals("whoop-archived-noop", calls.last().args[0])
         assertEquals("detected", calls.last().args[1])
         assertEquals(legacy.startTs, calls.last().args[2])
         @Suppress("UNCHECKED_CAST")
-        val marker = (calls[1].args[0] as List<DismissedWorkout>).single()
+        val marker = (calls.single { it.name == "insertDismissed" }.args[0] as List<DismissedWorkout>).single()
         assertEquals("whoop-archived-noop", marker.deviceId)
         assertEquals(legacy.startTs, marker.startTs)
         assertEquals(legacy.endTs, marker.endTs)
         @Suppress("UNCHECKED_CAST")
-        val inserted = (calls.first().args[0] as List<WorkoutRow>).single()
+        val inserted = (calls.single { it.name == "upsertWorkouts" }.args[0] as List<WorkoutRow>).single()
         assertEquals("whoop-active", inserted.deviceId)
         assertEquals("manual", inserted.source)
         assertEquals("Running", inserted.sport)
@@ -93,7 +97,7 @@ class WorkoutReplacementDataSafetyTest {
 
         repo.saveManualWorkout(moved, replacing = original)
 
-        assertEquals(listOf("upsertWorkouts", "deleteWorkoutByKey"), calls.map { it.name })
+        assertEquals(listOf("upsertWorkouts", "deleteWorkoutByKey"), calls.history())
     }
 
     @Test fun movedManualWriteFailureLeavesOriginalUntouched() = runBlocking {
@@ -114,7 +118,7 @@ class WorkoutReplacementDataSafetyTest {
 
         assertTrue("the failed replacement write must be reported", threw)
         assertTrue("the original manual row must survive a failed replacement write", originalPresent)
-        assertEquals(listOf("upsertWorkouts"), calls.map { it.name })
+        assertEquals(listOf("upsertWorkouts"), calls.history())
     }
 
     private fun dao(
@@ -129,7 +133,9 @@ class WorkoutReplacementDataSafetyTest {
         calls += Call(method.name, args?.toList().orEmpty())
         when (method.name) {
             "upsertWorkouts" -> if (failUpsert) throw IllegalStateException("write failed") else Unit
-            "insertDismissed" -> Unit
+            "insertDismissed", "upsertWorkoutTypeLabel" -> Unit
+            "workoutTypeLabels" -> emptyList<WorkoutTypeLabel>()
+            "pairedDevices" -> emptyList<PairedDeviceRow>()
             "deleteWorkoutsBySport" -> {
                 onDeleteBySport()
                 Unit

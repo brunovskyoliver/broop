@@ -305,6 +305,8 @@ fun WorkoutsScreen(vm: AppViewModel) {
         item {
         WorkoutStartSection(vm, onAdd = { dialog = DialogTarget(null) })
         }
+        // The default shell has no Today card, so the question is asked here, as on iOS.
+        item { AutoWorkoutNudgeCard(viewModel = vm, days = recentDays) }
 
         if (allRows.isEmpty()) {
             item {
@@ -379,7 +381,7 @@ fun WorkoutsScreen(vm: AppViewModel) {
                     vm.relabelDetected(row, sport)
                     pendingNoteSport = WorkoutEditing.displaySport(sport)
                 },
-                onDismiss = { vm.dismissDetected(it) },
+                onDismiss = { vm.answerWorkoutType(it, WorkoutTypeAnswer.NOT_WORKOUT) },
                 onDelete = { vm.deleteWorkout(it) },
             )
             }
@@ -1526,7 +1528,9 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
     // Steps for an on-foot sport (#398): the strap's own counter over the window, computed at display time
     // so it "fills in after sync". null for non-foot sports or when no strap counter covers the window.
     var steps by remember(row.startTs) { mutableStateOf<Int?>(null) }
+    var asksType by remember(row.startTs) { mutableStateOf(false) }
     LaunchedEffect(row.startTs, row.endTs) {
+        asksType = vm.isAwaitingType(row)
         hrCoverage = vm.workoutHrCoverage(row.startTs, row.endTs, row.source, row.deviceId)
         hrCurve = vm.workoutHrBuckets(row.startTs, row.endTs, row.source, row.deviceId)
         steps = if (WorkoutSport.isOnFoot(row.sport)) vm.workoutSteps(row.startTs, row.endTs) else null
@@ -1580,6 +1584,14 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
                 }
                 val (srcLabel, srcTint) = row.sourceBadge
                 SourceBadge(srcLabel, tint = srcTint)
+            }
+            if (asksType) {
+                WorkoutTypeQuestion(guess = row.suggestedClass) { answer ->
+                    asksType = false
+                    vm.answerWorkoutType(row, answer)
+                    // The sheet holds the row it was opened with, so it closes when that row is replaced.
+                    if (answer.sport != row.sport) onDismiss()
+                }
             }
             CardDivider()
             DetailRow("Time", timeRangeLabel(row.startTs, row.endTs))

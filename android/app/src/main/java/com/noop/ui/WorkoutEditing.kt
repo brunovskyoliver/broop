@@ -2,6 +2,7 @@ package com.noop.ui
 
 import com.noop.analytics.WorkoutsTrace
 import com.noop.data.DismissedWorkout
+import com.noop.data.WhoopRepository
 import com.noop.data.WorkoutRow
 import com.noop.notif.WorkoutDetectedPolicy
 import kotlin.math.roundToInt
@@ -383,10 +384,10 @@ object WorkoutEditing {
             // (#1058) is a captured field the sheet never exposes, so it is restored from `old` like
             // the rest. Twin of Swift WorkoutSource.preservingCaptured.
             steps = old.steps,
-            // The classifier suggestion is captured analysis — carry it ONLY while the row stays
-            // sport="detected". An edit that relabels the session makes the suggestion stale metadata.
-            suggestedClass = if (row.sport == "detected") old.suggestedClass else null,
-            suggestedClassConfidence = if (row.sport == "detected") old.suggestedClassConfidence else null,
+            // The classifier's output marks a type nobody confirmed. An edit that leaves the sport alone
+            // confirms nothing, so the mark stays; choosing another sport replaces the guess.
+            suggestedClass = if (row.sport == old.sport) old.suggestedClass else null,
+            suggestedClassConfidence = if (row.sport == old.sport) old.suggestedClassConfidence else null,
         )
     }
 
@@ -660,6 +661,9 @@ object WorkoutMerge {
         val mergedNotes = if (notes.isEmpty()) null else notes.joinToString(" · ")
 
         val mergedSport = sport ?: resolvedSport(rows) ?: "Activity"
+        // Merging confirms no type: when every row behind the inherited sport is a guess, the result is one.
+        val behind = rows.filter { it.sport == mergedSport }
+        val guess = if (sport == null && behind.all { WhoopRepository.isTypeGuess(it) }) behind.firstOrNull() else null
 
         return WorkoutRow(
             deviceId = strapDeviceId,
@@ -677,6 +681,8 @@ object WorkoutMerge {
             notes = mergedNotes,
             routePolyline = null,
             steps = mergedSteps,
+            suggestedClass = guess?.suggestedClass,
+            suggestedClassConfidence = guess?.suggestedClassConfidence,
         )
     }
 }

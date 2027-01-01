@@ -215,10 +215,8 @@
     <string name="l10n_apple_health_screen_no_readings_recorded_05018b26">未记录到任何读数。</string>
     <string name="l10n_apple_health_screen_nothing_imported_yet_f457cdbe">暂无导入记录</string>
     <string name="l10n_apple_health_screen_reading_your_apple_health_history_1a3bf76d">正在读取您的 Apple Health 历史数据…</string>
-    <string name="l10n_auto_workout_nudge_dismiss_this_workout_suggestion_52ace8f3">忽略此运动建议</string>
     <string name="l10n_auto_workout_nudge_looks_like_a_workout_e745e403">看起来像是一场运动</string>
     <string name="l10n_auto_workout_nudge_not_a_workout_15c5f784">不是运动</string>
-    <string name="l10n_auto_workout_nudge_save_it_01d23661">保存运动</string>
     <string name="l10n_automations_screen_automations_82542d6d">自动化</string>
     <string name="l10n_automations_screen_battery_alerts_f3679d60">电量提醒</string>
     <string name="l10n_automations_screen_buzz_strength_e895f99e">震动强度</string>
@@ -2171,9 +2169,6 @@
     <string name="today_not_connected">未连接</string>
     <string name="today_should_you_push">今天适合提高强度吗？</string>
     <string name="today_training_read_explanation">这是训练状态评估，与充能分数相互独立。</string>
-    <string name="today_auto_workout_prompt_today">检测到可能的训练：%1$s–%2$s（平均心率 %3$d，%4$d 分钟）。保存吗？</string>
-    <string name="today_auto_workout_prompt_yesterday">检测到昨天可能的训练：%1$s–%2$s（平均心率 %3$d，%4$d 分钟）。保存吗？</string>
-    <string name="today_auto_workout_prompt_date">检测到 %1$s 可能的训练：%2$s–%3$s（平均心率 %4$d，%5$d 分钟）。保存吗？</string>
     <string name="today_card_hrv">心率变异性</string>
     <string name="today_card_hrv_subtitle">心率变异性</string>
     <string name="today_card_resting_hr">静息心率</string>
@@ -2883,4 +2878,6 @@
     <string name="accuracy_strength_effort">Effort 衡量心血管负荷。记录组数和重量以跟踪力量训练负荷。</string>
     <string name="energy_total_calories">总卡路里</string>
     <string name="energy_active_calories">活动卡路里</string>
+    <string name="workout_type_question">这是什么活动？</string>
+    <string name="workout_type_saved">锻炼已保存</string>
 </resources>

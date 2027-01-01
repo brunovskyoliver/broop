@@ -333,10 +333,8 @@
     <string name="l10n_apple_health_screen_no_readings_recorded_05018b26">No readings recorded.</string>
     <string name="l10n_apple_health_screen_nothing_imported_yet_f457cdbe">Nothing imported yet</string>
     <string name="l10n_apple_health_screen_reading_your_apple_health_history_1a3bf76d">Reading your Apple Health history…</string>
-    <string name="l10n_auto_workout_nudge_dismiss_this_workout_suggestion_52ace8f3">Dismiss this workout suggestion</string>
     <string name="l10n_auto_workout_nudge_looks_like_a_workout_e745e403">Looks like a workout</string>
     <string name="l10n_auto_workout_nudge_not_a_workout_15c5f784">Not a workout</string>
-    <string name="l10n_auto_workout_nudge_save_it_01d23661">Save it</string>
     <string name="l10n_automations_screen_automations_82542d6d">Automations</string>
     <string name="l10n_automations_screen_battery_alerts_f3679d60">Battery alerts</string>
     <string name="l10n_automations_screen_buzz_strength_e895f99e">Buzz strength</string>
@@ -2372,9 +2370,6 @@
     <string name="today_not_connected">Not connected</string>
     <string name="today_should_you_push">Should you push today?</string>
     <string name="today_training_read_explanation">A training read, separate from your Charge score.</string>
-    <string name="today_auto_workout_prompt_today">Looks like a workout around %1$s–%2$s (avg HR %3$d, %4$d min). Save it?</string>
-    <string name="today_auto_workout_prompt_yesterday">Looks like a workout yesterday around %1$s–%2$s (avg HR %3$d, %4$d min). Save it?</string>
-    <string name="today_auto_workout_prompt_date">Looks like a workout on %1$s around %2$s–%3$s (avg HR %4$d, %5$d min). Save it?</string>
     <string name="today_card_hrv">HRV</string>
     <string name="today_card_hrv_subtitle">Heart-rate variability</string>
     <string name="today_card_resting_hr">Resting HR</string>
@@ -2944,4 +2939,6 @@
     <!-- Day energy: the total includes BMR; active is the energy above it. -->
     <string name="energy_total_calories">Total calories</string>
     <string name="energy_active_calories">Active calories</string>
+    <string name="workout_type_question">What was this?</string>
+    <string name="workout_type_saved">Workout saved</string>
 </resources>

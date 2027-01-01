@@ -31,11 +31,13 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     /// The evening-review reminder's tap: opens today's journal with journal-by-voice ready.
     var onEveningReviewTapped: (() -> Void)?
     var onWorkoutDetectedReview: ((_ startTs: Int, _ endTs: Int, _ edit: Bool) -> Void)?
-    var onWorkoutDetectedDismiss: ((_ startTs: Int, _ endTs: Int) -> Void)?
+    var onWorkoutDetectedDismiss: ((_ startTs: Int, _ endTs: Int) async -> Void)?
     /// 2026-11-18 auto-save actions: Delete on a saved workout; Save and "Not a workout" on a suggestion.
-    var onAutoSavedDelete: ((_ startTs: Int, _ endTs: Int) -> Void)?
-    var onSuggestionSave: ((_ startTs: Int, _ endTs: Int) -> Void)?
-    var onSuggestionDismiss: ((_ startTs: Int, _ endTs: Int) -> Void)?
+    /// These and the dismissal above write, so the system is told they are done only after the write: it may
+    /// suspend the app right away.
+    var onAutoSavedDelete: ((_ startTs: Int, _ endTs: Int) async -> Void)?
+    var onSuggestionSave: ((_ startTs: Int, _ endTs: Int) async -> Void)?
+    var onSuggestionDismiss: ((_ startTs: Int, _ endTs: Int, _ guess: String?, _ confidence: Double?) async -> Void)?
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -55,6 +57,7 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let category = response.notification.request.content.categoryIdentifier
+        var write: (() async -> Void)?
         if category == CoachBriefScheduler.notificationCategoryId {
             onCoachBriefTapped?()
         } else if category == EveningReviewReminder.categoryId {
@@ -70,11 +73,15 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
             let endTs = info[WorkoutDetectedNotifier.infoEndTs] as? Int
             switch response.actionIdentifier {
             case WorkoutDetectedNotifier.actionDeleteId:
-                if let startTs, let endTs { onAutoSavedDelete?(startTs, endTs) }
+                if let startTs, let endTs, let f = onAutoSavedDelete { write = { await f(startTs, endTs) } }
             case WorkoutDetectedNotifier.actionSaveId:
-                if let startTs, let endTs { onSuggestionSave?(startTs, endTs) }
+                if let startTs, let endTs, let f = onSuggestionSave { write = { await f(startTs, endTs) } }
             case WorkoutDetectedNotifier.actionNotWorkoutId:
-                if let startTs, let endTs { onSuggestionDismiss?(startTs, endTs) }
+                let guess = info[WorkoutDetectedNotifier.infoGuess] as? String
+                let confidence = info[WorkoutDetectedNotifier.infoConfidence] as? Double
+                if let startTs, let endTs, let f = onSuggestionDismiss {
+                    write = { await f(startTs, endTs, guess, confidence) }
+                }
             default:
                 onWorkoutDetectedReview?(startTs ?? 0, endTs ?? 0, false)
             }
@@ -84,7 +91,7 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
             let endTs = info[WorkoutDetectedNotifier.infoEndTs] as? Int
             switch response.actionIdentifier {
             case WorkoutDetectedNotifier.actionDismissId:
-                if let startTs, let endTs { onWorkoutDetectedDismiss?(startTs, endTs) }
+                if let startTs, let endTs, let f = onWorkoutDetectedDismiss { write = { await f(startTs, endTs) } }
             case WorkoutDetectedNotifier.actionEditId:
                 if let startTs, let endTs { onWorkoutDetectedReview?(startTs, endTs, true) }
             default:
@@ -93,6 +100,10 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
                 onWorkoutDetectedReview?(startTs ?? 0, endTs ?? 0, false)
             }
         }
-        completionHandler()
+        guard let write else { completionHandler(); return }
+        Task { @MainActor in
+            await write()
+            completionHandler()
+        }
     }
 }

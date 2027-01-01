@@ -7,6 +7,7 @@ import com.noop.analytics.WorkoutDetector
 import com.noop.data.DailyMetric
 import com.noop.data.WhoopRepository
 import com.noop.data.WorkoutRow
+import com.noop.data.WorkoutTypeLabel
 import com.noop.ingest.ActivityFileImporter
 import com.noop.ingest.LiftingImporter
 import kotlinx.coroutines.flow.first
@@ -235,6 +236,32 @@ object WorkoutAutoDetect {
         return saved to selectOpen(detections, savedSpans, blockedSpans(context, repo, deviceId), now)
     }
 
+    /**
+     * Saved rows from the last [SUGGESTION_LIFETIME_DAYS] days whose type is still only the detector's
+     * guess, newest first. Twin of Swift `Repository.awaitingType`.
+     */
+    suspend fun awaitingType(
+        repo: WhoopRepository, deviceId: String, nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): List<WorkoutRow> {
+        val from = nowSec - SUGGESTION_LIFETIME_DAYS * 86_400L
+        val rows = WorkoutEditing.filterDismissed(
+            savedRows(repo, deviceId, from, nowSec), repo.dismissedDetectedUnion(deviceId),
+        ).filter { it.startTs >= from && WhoopRepository.isTypeGuess(it) }
+        if (rows.isEmpty()) return emptyList()
+        val answered = repo.workoutTypeLabelsUnion(deviceId, from, nowSec).map { it.startTs }.toSet()
+        return rows.filter { it.startTs !in answered }.sortedByDescending { it.startTs }
+    }
+
+    /** "Not a workout" about a span no row stands for: keep it as an answer and never suggest it again. */
+    suspend fun rejectSpan(
+        context: Context, repo: WhoopRepository, deviceId: String, startTs: Long, endTs: Long,
+        guess: String? = null, confidence: Double? = null,
+    ) {
+        repo.recordWorkoutTypeLabel(
+            WorkoutTypeLabel(deviceId, startTs, endTs, null, guess, confidence, System.currentTimeMillis() / 1000L))
+        AutoWorkoutPrefs.dismissSpan(context, startTs, endTs)
+    }
+
     /** Notification Save: re-resolve the suggestion by its span and save it as the card would. */
     suspend fun saveSuggestion(context: Context, repo: WhoopRepository, deviceId: String, startTs: Long, endTs: Long): Boolean {
         val days = repo.recentDaysMergedFlow(deviceId).first()
@@ -252,9 +279,12 @@ object WorkoutAutoDetect {
     suspend fun deleteAutoSaved(context: Context, repo: WhoopRepository, deviceId: String, startTs: Long, endTs: Long) {
         for (r in repo.workoutsUnion(deviceId, startTs - 86_400L, endTs + 86_400L)) {
             if (r.source.lowercase() == "manual" && r.suggestedClass != null && overlaps(r.startTs, r.endTs, startTs, endTs)) {
+                // The notification offers Delete for "if it was not a workout", so it is that answer.
+                repo.recordWorkoutType(r, null, deviceId)
                 repo.deleteWorkout(r)
             }
         }
+        // Only a deleted row is "not a workout". One the wearer renamed stays, and so does its answer.
         AutoWorkoutPrefs.dismissSpan(context, startTs, endTs)
     }
 }

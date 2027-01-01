@@ -53,10 +53,8 @@
     <string name="l10n_apple_health_screen_no_readings_recorded_05018b26">No se registraron lecturas.</string>
     <string name="l10n_apple_health_screen_nothing_imported_yet_f457cdbe">Nada importado aún</string>
     <string name="l10n_apple_health_screen_reading_your_apple_health_history_1a3bf76d">Leyendo tu historial de Apple Health…</string>
-    <string name="l10n_auto_workout_nudge_dismiss_this_workout_suggestion_52ace8f3">Descartar esta sugerencia de entrenamiento</string>
     <string name="l10n_auto_workout_nudge_looks_like_a_workout_e745e403">Parece un entrenamiento</string>
     <string name="l10n_auto_workout_nudge_not_a_workout_15c5f784">No es un entrenamiento</string>
-    <string name="l10n_auto_workout_nudge_save_it_01d23661">Guárdalo</string>
     <string name="l10n_automations_screen_automations_82542d6d">Automatizaciones</string>
     <string name="l10n_automations_screen_battery_alerts_f3679d60">Alertas de batería</string>
     <string name="l10n_automations_screen_buzz_strength_e895f99e">Intensidad de vibración</string>
@@ -2251,9 +2249,6 @@
     <string name="today_not_connected">Sin conexión</string>
     <string name="today_should_you_push">¿Deberías exigirte hoy?</string>
     <string name="today_training_read_explanation">Una valoración de entrenamiento, independiente de tu puntuación de Carga.</string>
-    <string name="today_auto_workout_prompt_today">Parece que entrenaste entre las %1$s y las %2$s (FC media %3$d, %4$d min). ¿Guardarlo?</string>
-    <string name="today_auto_workout_prompt_yesterday">Parece que entrenaste ayer entre las %1$s y las %2$s (FC media %3$d, %4$d min). ¿Guardarlo?</string>
-    <string name="today_auto_workout_prompt_date">Parece que entrenaste el %1$s entre las %2$s y las %3$s (FC media %4$d, %5$d min). ¿Guardarlo?</string>
     <string name="today_card_hrv">VFC</string>
     <string name="today_card_hrv_subtitle">Variabilidad de la frecuencia cardíaca</string>
     <string name="today_card_resting_hr">FC en reposo</string>
@@ -2913,4 +2908,6 @@
     <string name="accuracy_strength_effort">Effort mide la carga cardiovascular. Registra series y pesos para seguir la carga del entrenamiento de fuerza.</string>
     <string name="energy_total_calories">Calorías totales</string>
     <string name="energy_active_calories">Calorías activas</string>
+    <string name="workout_type_question">¿Qué fue esto?</string>
+    <string name="workout_type_saved">Entrenamiento guardado</string>
 </resources>

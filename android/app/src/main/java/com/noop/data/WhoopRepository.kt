@@ -1708,6 +1708,7 @@ class WhoopRepository(
     suspend fun saveManualWorkout(row: WorkoutRow, replacing: WorkoutRow? = null) {
         if (replacing != null && replacing.source.lowercase().endsWith("-noop")) {
             dao.upsertWorkouts(listOf(row))
+            recordTypeEdit(replacing, row)
             dismissDetected(replacing)
             return
         }
@@ -1715,10 +1716,12 @@ class WhoopRepository(
             // A failed insert must not erase history. If the later delete fails, retaining both rows is
             // safer and recoverable; the caller can retry the edit.
             dao.upsertWorkouts(listOf(row))
+            recordTypeEdit(replacing, row)
             dao.deleteWorkoutByKey(replacing.deviceId, replacing.startTs, replacing.sport)
             return
         }
         dao.upsertWorkouts(listOf(row))
+        if (replacing != null) recordTypeEdit(replacing, row)
     }
 
     /**
@@ -1735,7 +1738,42 @@ class WhoopRepository(
         val manual = row.copy(deviceId = strapDeviceId, sport = trimmed, source = "manual",
                               suggestedClass = null, suggestedClassConfidence = null)
         dao.upsertWorkouts(listOf(manual))
+        recordWorkoutType(row, trimmed, strapDeviceId)
         dismissDetected(row)
+    }
+
+    /**
+     * Record the wearer's answer about [row]: a stored sport name, or null for "not a workout". An answer
+     * already stored for that start keeps its strap id, so one session never has two.
+     */
+    suspend fun recordWorkoutType(row: WorkoutRow, sport: String?, strapDeviceId: String) {
+        val id = workoutTypeLabelsUnion(strapDeviceId, row.startTs, row.startTs).firstOrNull()?.deviceId ?: strapDeviceId
+        recordWorkoutTypeLabel(
+            WorkoutTypeLabel(id, row.startTs, row.endTs, sport, row.suggestedClass,
+                             row.suggestedClassConfidence, System.currentTimeMillis() / 1000L),
+        )
+    }
+
+    /**
+     * Changing the sport in the edit dialog is an answer too, when the type was the detector's or was
+     * answered before. A generic sport alone names no type, so it is not one. An answer already given moves
+     * with the session's start and end. Looked up across every strap, because the dialog files its row under
+     * "my-whoop" whatever strap the original sits under. Twin of Swift `recordTypeEdit`.
+     */
+    private suspend fun recordTypeEdit(old: WorkoutRow, row: WorkoutRow) {
+        val renamed = old.sport != row.sport
+        if (!renamed && old.startTs == row.startTs && old.endTs == row.endTs) return
+        val known = workoutTypeLabelsUnion(old.deviceId, old.startTs, old.startTs).firstOrNull()
+        if (known != null) {
+            recordWorkoutTypeLabel(
+                known.copy(startTs = row.startTs, endTs = row.endTs, sport = if (renamed) row.sport else known.sport,
+                           labelledAt = System.currentTimeMillis() / 1000L),
+            )
+            if (old.startTs != row.startTs) dao.deleteWorkoutTypeLabel(known.deviceId, old.startTs)
+        } else if (renamed && isTypeGuess(old) && row.sport != "Workout" && row.sport != "Activity") {
+            recordWorkoutType(old.copy(startTs = row.startTs, endTs = row.endTs), row.sport,
+                              old.deviceId.removeSuffix("-noop"))
+        }
     }
 
     /**
@@ -1765,6 +1803,9 @@ class WhoopRepository(
         dao.insertDismissed(listOf(DismissedWorkout(computedId, startTs, endTs)))
         val rows = detectedWorkoutsUnion(strapDeviceId, startTs - 86_400L, endTs + 86_400L)
             .filter { it.sport == "detected" && it.startTs < endTs && startTs < it.endTs }
+        recordWorkoutTypeLabel(
+            WorkoutTypeLabel(strapDeviceId, startTs, endTs, null, rows.firstOrNull()?.suggestedClass,
+                             rows.firstOrNull()?.suggestedClassConfidence, System.currentTimeMillis() / 1000L))
         for (row in rows) {
             dao.deleteWorkoutsBySport(row.deviceId, row.sport, row.startTs, row.startTs)
         }
@@ -2574,6 +2615,14 @@ class WhoopRepository(
     suspend fun latestBattery(deviceId: String): BatterySample? = dao.latestBattery(deviceId)
 
     companion object {
+        /**
+         * True for a row whose type came from the detector: a legacy detected bout, or a manual row that
+         * still carries the classifier's output. The confidence counts on its own because a guess of
+         * "other" has no class. Twin of Swift `WorkoutTypeAnswer.isGuess`.
+         */
+        fun isTypeGuess(row: WorkoutRow): Boolean = row.source.lowercase().endsWith("-noop") ||
+            (row.source.lowercase() == "manual" && (row.suggestedClass != null || row.suggestedClassConfidence != null))
+
         /** A workout row is STRAP-NATIVE when NOOP recorded/scored it from a strap trace: a "manual"
          *  session or a detected bout (source "<id>-noop"). Everything else (Apple Health / Health Connect /
          *  WHOOP CSV / activity file) is IMPORTED and carries its own avg/max. Single source of truth for the

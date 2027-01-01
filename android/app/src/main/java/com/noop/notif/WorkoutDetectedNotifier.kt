@@ -14,7 +14,6 @@ import com.noop.NoopApplication
 import com.noop.R
 import com.noop.data.WhoopRepository
 import com.noop.analytics.WorkoutAutoSave
-import com.noop.ui.AutoWorkoutPrefs
 import com.noop.ui.NoopPrefs
 import com.noop.ui.WorkoutAutoDetect
 import com.noop.ui.WorkoutEditing
@@ -195,6 +194,9 @@ object WorkoutDetectedNotifier {
     /** Intent action + extras. The default tap and Edit both launch MainActivity with the span
      *  extras; "Not a workout" is a broadcast so dismissal works cold (no UI). */
     const val ACTION_DISMISS = "com.noop.workoutDetected.DISMISS"
+    /** The detector's guess, so "Not a workout" can keep what it answered. */
+    const val EXTRA_GUESS = "suggestedClass"
+    const val EXTRA_CONFIDENCE = "suggestedClassConfidence"
     const val EXTRA_START_TS = "com.noop.workoutDetected.startTs"
     const val EXTRA_END_TS = "com.noop.workoutDetected.endTs"
     const val EXTRA_EDIT = "com.noop.workoutDetected.edit"
@@ -240,7 +242,8 @@ object WorkoutDetectedNotifier {
         val bout = decision.notify
         if (bout != null) runCatching {
             val (title, body) = WorkoutDetectedPolicy.suggestedCopy(bout)
-            post(context, bout.startTs, bout.endTs, title, body, saved = false)
+            post(context, bout.startTs, bout.endTs, title, body, saved = false,
+                 guess = open.firstOrNull { it.startSec == bout.startTs })
             // Mark settled only after a successful post: a failed delivery keeps its chance next pass.
             NoopPrefs.setWorkoutDetectedSettledTokens(
                 context, WorkoutDetectedPolicy.prunedTokens(settled + decision.settledTokens, now))
@@ -283,7 +286,8 @@ object WorkoutDetectedNotifier {
         }
 
     @SuppressLint("MissingPermission") // guarded by areNotificationsEnabled() + runCatching
-    private fun post(context: Context, startTs: Long, endTs: Long, title: String, body: String, saved: Boolean) {
+    private fun post(context: Context, startTs: Long, endTs: Long, title: String, body: String, saved: Boolean,
+                     guess: WorkoutAutoDetect.Suggestion? = null) {
         ensureChannel(context)
         // Distinct requestCodes per action AND span, so two notifications never share a PendingIntent.
         val code = (startTs % 100_000L).toInt() * 8
@@ -305,7 +309,10 @@ object WorkoutDetectedNotifier {
             b.addAction(0, context.getString(R.string.workout_detected_action_save),
                 PendingIntent.getBroadcast(context, code + 2, actionIntent(context, ACTION_SAVE, startTs, endTs), flags))
             b.addAction(0, context.getString(R.string.workout_detected_action_dismiss),
-                PendingIntent.getBroadcast(context, code + 3, actionIntent(context, ACTION_NOT_WORKOUT, startTs, endTs), flags))
+                PendingIntent.getBroadcast(context, code + 3, actionIntent(context, ACTION_NOT_WORKOUT, startTs, endTs).apply {
+                    guess?.suggestedClass?.let { putExtra(EXTRA_GUESS, it) }
+                    guess?.suggestedClassConfidence?.let { putExtra(EXTRA_CONFIDENCE, it) }
+                }, flags))
         }
         // A stable tag per span means a re-post for the same span replaces rather than stacks.
         NotificationManagerCompat.from(context).notify("workout.detected.$startTs", NOTIF_ID, b.build())
@@ -352,7 +359,9 @@ class WorkoutDetectedActionReceiver : BroadcastReceiver() {
                 when (action) {
                     WorkoutDetectedNotifier.ACTION_DELETE -> WorkoutAutoDetect.deleteAutoSaved(app, repo, strapId, start, end)
                     WorkoutDetectedNotifier.ACTION_SAVE -> WorkoutAutoDetect.saveSuggestion(app, repo, strapId, start, end)
-                    WorkoutDetectedNotifier.ACTION_NOT_WORKOUT -> AutoWorkoutPrefs.dismissSpan(app, start, end)
+                    WorkoutDetectedNotifier.ACTION_NOT_WORKOUT -> WorkoutAutoDetect.rejectSpan(
+                        app, repo, strapId, start, end, intent.getStringExtra(WorkoutDetectedNotifier.EXTRA_GUESS),
+                        intent.getDoubleExtra(WorkoutDetectedNotifier.EXTRA_CONFIDENCE, -1.0).takeIf { it >= 0 })
                     else -> repo.dismissDetectedSpan(start, end, strapId)
                 }
             } finally {

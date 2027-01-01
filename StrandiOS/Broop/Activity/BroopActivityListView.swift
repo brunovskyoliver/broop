@@ -68,6 +68,8 @@ struct BroopActivityListView: View {
 
     @State private var tab: Tab = .log
     @State private var allRows: [WorkoutRow] = []
+    /// Counts loads of `allRows`: an answer can change no row and still has to clear its question.
+    @State private var rowsRevision = 0
     @State private var loaded = false
     @State private var loadedWindowDays: Int? = WorkoutRules.firstPaintWindowDays
     @State private var range: Range = .all
@@ -113,7 +115,9 @@ struct BroopActivityListView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
 
                 actionButtons.padding(.top, 10)
-                BroopActivityDetectedCard().padding(.top, 12)
+                BroopActivityDetectedCard(rows: allRows, revision: rowsRevision, answerSaved: actions.answerType,
+                                          onSuggestionAnswered: { await reload() })
+                    .padding(.top, 12)
                 if let postLogNote {
                     BroopActivityNotice(symbol: "chart.line.uptrend.xyaxis", text: postLogNote, tint: BroopPalette.effort)
                         .padding(.top, 12)
@@ -211,7 +215,7 @@ struct BroopActivityListView: View {
                     await showPostLogNote(WorkoutSource.displaySport(sport))
                 }
             },
-            dismissDetected: { row in Task { await repo.dismissDetected(row); await reload() } },
+            answerType: { row, answer in Task { await repo.answerType(row, answer); await reload() } },
             delete: { row in
                 RouteStore.remove(startTs: row.startTs, sport: row.sport)
                 Task { await repo.deleteWorkout(row); await reload() }
@@ -791,6 +795,7 @@ struct BroopActivityListView: View {
     private func load() async {
         let r = await repo.workoutRows(days: loadedWindowDays ?? 4000)
         allRows = r
+        rowsRevision += 1
         if !loaded {
             loaded = true
             if !seededRange { range = defaultRange(r); seededRange = true }
@@ -800,7 +805,10 @@ struct BroopActivityListView: View {
         dailyKcal = Dictionary(active.map { ($0.day, $0.value) }, uniquingKeysWith: max)
     }
 
-    private func reload() async { allRows = await repo.workoutRows(days: loadedWindowDays ?? 4000) }
+    private func reload() async {
+        allRows = await repo.workoutRows(days: loadedWindowDays ?? 4000)
+        rowsRevision += 1
+    }
 
     private func expandWindowIfNeeded(_ picked: Range) async {
         guard loadedWindowDays != nil else { return }
@@ -873,47 +881,83 @@ private struct BroopActivityStartControl: View {
     }
 }
 
-/// Auto-detected workout suggestions, one card per open session from the last seven days (sessions that
-/// clear `WorkoutAutoSave` are saved by the analysis pass and leave the card): Save creates the
-/// workout, Not a workout dismisses it for good. The header names the activity the classifier suggests
-/// (which is the sport Save stores) and the day; the sentence below carries the times only, so the day
-/// is stated once.
+/// "What was this?" with one button per answer. One tap answers; the detector's guess, if any, is the
+/// filled one. Used by the card below and by a session's detail.
+struct BroopWorkoutTypeQuestion: View {
+    let guess: String?
+    let answer: (WorkoutTypeAnswer) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("What was this?")
+                .font(BroopType.medium(15))
+                .foregroundStyle(BroopPalette.textPrimary)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(WorkoutTypeAnswer.allCases, id: \.self) { a in
+                    BroopActivityButton(title: a.title, kind: a.rawValue == guess ? .filled : .grey, height: 42) { answer(a) }
+                }
+            }
+        }
+    }
+}
+
+/// Sessions the detector found in the last seven days that still need the wearer's word: first the open
+/// suggestions, which an answer saves or dismisses for good, then the workouts the analysis pass saved on
+/// its own (`WorkoutAutoSave`), whose type is only a guess until it is answered. The header names the
+/// guess or says the workout is already saved; the line under it carries the times and heart rate.
 struct BroopActivityDetectedCard: View {
+    /// The list's own rows, and a count that moves whenever it loads them again.
+    let rows: [WorkoutRow]
+    let revision: Int
+    /// Answering a saved workout goes through the list's own row action, which reloads the list.
+    let answerSaved: (WorkoutRow, WorkoutTypeAnswer) -> Void
+    let onSuggestionAnswered: () async -> Void
+
     @EnvironmentObject private var repo: Repository
     @AppStorage(PuffinExperiment.autoDetectWorkoutsKey) private var enabled = true
     @State private var candidates: [DetectedWorkout] = []
+    @State private var unanswered: [WorkoutRow] = []
     @State private var saving = false
 
     var body: some View {
         VStack(spacing: 12) {
             if enabled {
-                ForEach(candidates, id: \.startSec) { w in card(w) }
+                ForEach(candidates, id: \.startSec) { w in
+                    card(start: w.startSec, end: w.endSec, avgHr: w.avgBpm, guess: w.suggestedClass,
+                         title: WorkoutSource.suggestedClassName(w.suggestedClass) ?? String(localized: "Looks like a workout")) {
+                        answer(w, $0)
+                    }
+                }
+                ForEach(unanswered, id: \.startTs) { row in
+                    card(start: row.startTs, end: row.endTs, avgHr: row.avgHr, guess: row.suggestedClass,
+                         title: String(localized: "Workout saved")) { a in
+                        unanswered.removeAll { $0 == row }
+                        answerSaved(row, a)
+                    }
+                }
             }
         }
         .task(id: "\(repo.refreshSeq)-\(enabled)") {
             candidates = enabled ? await repo.autoDetectCandidates() : []
         }
+        .task(id: revision) { unanswered = await repo.awaitingType(in: rows) }
     }
 
-    private func card(_ w: DetectedWorkout) -> some View {
+    private func card(start: Int, end: Int, avgHr: Int?, guess: String?, title: String,
+                      answer: @escaping (WorkoutTypeAnswer) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "sparkles").foregroundStyle(Color(broopHex: 0x8B6CF0))
-                BroopCaps(WorkoutSource.suggestedClassName(w.suggestedClass) ?? String(localized: "Looks like a workout"),
-                          size: 11)
+                BroopCaps(title, size: 11)
                 Spacer()
-                BroopCaps(Self.dayStamp(w.startSec), size: 11, color: BroopPalette.textSecondary)
+                BroopCaps(Self.dayStamp(start), size: 11, color: BroopPalette.textSecondary)
             }
-            Text(verbatim: prompt(w))
-                .font(BroopType.medium(15))
-                .foregroundStyle(BroopPalette.textPrimary)
+            Text(verbatim: BroopActivityFormat.span(start, end) + " · " + WorkoutDetectedPolicy.metricsText(
+                WorkoutDetectedPolicy.Candidate(startTs: start, endTs: end, avgHr: avgHr, maxHr: nil)))
+                .font(BroopType.regular(13))
+                .foregroundStyle(BroopPalette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                BroopActivityButton(title: String(localized: "Save it"), kind: .filled, height: 42) { save(w) }
-                    .disabled(saving)
-                BroopActivityButton(title: String(localized: "Not a workout"), kind: .grey, height: 42) { dismissIt(w) }
-                    .disabled(saving)
-            }
+            BroopWorkoutTypeQuestion(guess: guess, answer: answer).disabled(saving)
         }
         .padding(16)
         .background(
@@ -932,25 +976,14 @@ struct BroopActivityDetectedCard: View {
         return label + " · " + date.formatted(.dateTime.day().month(.abbreviated))
     }
 
-    private func prompt(_ w: DetectedWorkout) -> String {
-        let fmt = AppClock.hourMinuteFormatter()
-        let start = fmt.string(from: Date(timeIntervalSince1970: TimeInterval(w.startSec)))
-        let end = fmt.string(from: Date(timeIntervalSince1970: TimeInterval(w.endSec)))
-        return String(localized: "Looks like a workout around \(start)-\(end) (avg HR \(w.avgBpm), \(w.durationMin) min). Save it?")
-    }
-
-    private func save(_ w: DetectedWorkout) {
+    private func answer(_ w: DetectedWorkout, _ answer: WorkoutTypeAnswer) {
         saving = true
         candidates.removeAll { $0 == w }
         Task {
-            _ = await repo.saveDetectedWorkout(w)
+            await repo.answerType(w, answer)
+            await onSuggestionAnswered()
             await repo.refresh()
             saving = false
         }
-    }
-
-    private func dismissIt(_ w: DetectedWorkout) {
-        repo.dismissDetectedSuggestion(w)
-        candidates.removeAll { $0 == w }
     }
 }

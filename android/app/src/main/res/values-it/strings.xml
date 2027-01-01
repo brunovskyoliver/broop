@@ -304,10 +304,8 @@
     <string name="l10n_apple_health_screen_no_readings_recorded_05018b26">Nessuna lettura registrata.</string>
     <string name="l10n_apple_health_screen_nothing_imported_yet_f457cdbe">Ancora niente importato</string>
     <string name="l10n_apple_health_screen_reading_your_apple_health_history_1a3bf76d">Lettura della tua cronologia Apple Health…</string>
-    <string name="l10n_auto_workout_nudge_dismiss_this_workout_suggestion_52ace8f3">Ignora questo suggerimento di allenamento</string>
     <string name="l10n_auto_workout_nudge_looks_like_a_workout_e745e403">Sembra un allenamento</string>
     <string name="l10n_auto_workout_nudge_not_a_workout_15c5f784">Non è un allenamento</string>
-    <string name="l10n_auto_workout_nudge_save_it_01d23661">Salvalo</string>
     <string name="l10n_automations_screen_automations_82542d6d">Automazioni</string>
     <string name="l10n_automations_screen_battery_alerts_f3679d60">Avvisi batteria</string>
     <string name="l10n_automations_screen_buzz_strength_e895f99e">Intensità della vibrazione</string>
@@ -2316,9 +2314,6 @@
     <string name="today_not_connected">Non connesso</string>
     <string name="today_should_you_push">Dovresti spingere oggi?</string>
     <string name="today_training_read_explanation">Una lettura per l\'allenamento, separata dal tuo punteggio di Carica.</string>
-    <string name="today_auto_workout_prompt_today">Sembra un allenamento intorno alle %1$s–%2$s (FC media %3$d, %4$d min). Vuoi salvarlo?</string>
-    <string name="today_auto_workout_prompt_yesterday">Sembra un allenamento ieri intorno alle %1$s–%2$s (FC media %3$d, %4$d min). Vuoi salvarlo?</string>
-    <string name="today_auto_workout_prompt_date">Sembra un allenamento il %1$s intorno alle %2$s–%3$s (FC media %4$d, %5$d min). Vuoi salvarlo?</string>
     <string name="today_card_hrv">HRV</string>
     <string name="today_card_hrv_subtitle">Variabilità della frequenza cardiaca</string>
     <string name="today_card_resting_hr">FC a riposo</string>
@@ -2836,4 +2831,6 @@
     <string name="workout_detected_action_delete">Elimina</string>
     <string name="workout_detected_action_save">Salva</string>
     <string name="energy_active_calories">Calorie attive</string>
+    <string name="workout_type_question">Che cos’era?</string>
+    <string name="workout_type_saved">Allenamento salvato</string>
 </resources>
