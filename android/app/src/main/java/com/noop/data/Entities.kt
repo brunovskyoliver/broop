@@ -580,6 +580,24 @@ data class DismissedWorkout(
 )
 
 /**
+ * The wearer's own answer to "what was this?" about one session, kept apart from the [WorkoutRow] so an
+ * edit, a delete or a rescore of that row cannot lose it, and so a confirmed type is never mistaken for
+ * the detector's guess. [sport] is the chosen type as a stored sport name; null means they said it was not
+ * a workout. [suggestedClass] and its confidence are what the detector had guessed: a null class with a
+ * confidence is a guess of "other". Added by MIGRATION_45_46. Swift twin: `WorkoutTypeLabel` (v53).
+ */
+@Entity(tableName = "workoutTypeLabel", primaryKeys = ["deviceId", "startTs"])
+data class WorkoutTypeLabel(
+    val deviceId: String,
+    val startTs: Long,
+    val endTs: Long,
+    val sport: String?,
+    val suggestedClass: String?,
+    val suggestedClassConfidence: Double?,
+    val labelledAt: Long,
+)
+
+/**
  * Durable tombstone for a user-DELETED sleep session (#33): keeps a deleted computed night from being
  * re-derived by the recompute, mirroring [DismissedWorkout] (#107). PK (deviceId, startTs), keyed on
  * the deleted session's start; `endTs` is the span the recompute's overlap test uses (a re-detected

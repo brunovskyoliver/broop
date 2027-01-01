@@ -173,6 +173,8 @@ public struct DeviceRegistryStore: Sendable {
         "liftExercise", "liftProgram", "liftProgramItem", "liftSession", "liftSet",
         // v52-raw-chunk: the sealed hours of the seven dense streams above, keyed by deviceId like their rows.
         "rawChunk",
+        // v53-workout-type-label: the wearer's answers about their sessions.
+        "workoutTypeLabel",
         "analysisCheckpoint", "analysisRevision",
     ]
 

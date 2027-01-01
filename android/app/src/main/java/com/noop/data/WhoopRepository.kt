@@ -1650,6 +1650,24 @@ class WhoopRepository(
             .flatMap { dao.dismissedWorkouts(it) }
             .distinctBy { Triple(it.deviceId, it.startTs, it.endTs) }
 
+    /**
+     * Record the wearer's answer about a session. A later answer about the same start replaces the type,
+     * but the guess first stored with it stays: by then the row may no longer carry the original. Twin of
+     * Swift `WhoopStore.upsertWorkoutTypeLabel` (SQLite's own upsert needs API 30, so this reads first).
+     */
+    suspend fun recordWorkoutTypeLabel(label: WorkoutTypeLabel) {
+        val old = dao.workoutTypeLabels(label.deviceId, label.startTs, label.startTs).firstOrNull()
+            ?.takeIf { it.suggestedClass != null || it.suggestedClassConfidence != null }
+        dao.upsertWorkoutTypeLabel(
+            if (old == null) label
+            else label.copy(suggestedClass = old.suggestedClass, suggestedClassConfidence = old.suggestedClassConfidence),
+        )
+    }
+
+    /** Answers across the active, archived and canonical straps, as [dismissedDetectedUnion] reads markers. */
+    suspend fun workoutTypeLabelsUnion(activeDeviceId: String, from: Long, to: Long): List<WorkoutTypeLabel> =
+        rawWhoopSourceIds(activeDeviceId).flatMap { dao.workoutTypeLabels(it, from, to) }
+
     /** Deleted-sleep tombstones for BOTH the imported and computed sources of [strapDeviceId] (#33/#65).
      *
      *  HAZARD FIX (#65 3A): [deleteSleepSession] writes the tombstone under the deleted row's OWN

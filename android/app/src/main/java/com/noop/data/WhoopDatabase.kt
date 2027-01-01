@@ -60,8 +60,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LiftProgramItemRow::class,
         LiftSessionRow::class,
         LiftSetEntity::class,
+        WorkoutTypeLabel::class,
     ],
-    version = 45,
+    version = 46,
     // #775: ON so Room's KSP processor writes the generated schema (every table's exact `CREATE TABLE`,
     // columns in declaration order with affinity/NOT NULL/default, PK and indices) as JSON. That export
     // is what lets a plain JVM test — no device, no Robolectric — read Android's REAL schema and compare
@@ -83,7 +84,7 @@ abstract class WhoopDatabase : RoomDatabase() {
         const val DB_NAME = "noop_whoop.db"
         /** Room schema version — MUST equal the `@Database(version = …)` above. Surfaced in the backup
          *  manifest (#1410) so an export states its schema. Bump both together on a migration. */
-        const val SCHEMA_VERSION = 45
+        const val SCHEMA_VERSION = 46
 
         @Volatile
         private var instance: WhoopDatabase? = null
@@ -1183,6 +1184,16 @@ abstract class WhoopDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) = RawChunks.create(db)
         }
 
+        /** v45 -> v46: additive, the [WorkoutTypeLabel] table. Twin of GRDB `v53-workout-type-label`. */
+        internal val MIGRATION_45_46 = object : Migration(45, 46) {
+            override fun migrate(db: SupportSQLiteDatabase) = db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `workoutTypeLabel` (`deviceId` TEXT NOT NULL, " +
+                    "`startTs` INTEGER NOT NULL, `endTs` INTEGER NOT NULL, `sport` TEXT, " +
+                    "`suggestedClass` TEXT, `suggestedClassConfidence` REAL, `labelledAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`deviceId`, `startTs`))",
+            )
+        }
+
         /**
          * Every migration the builder registers, as a VALUE rather than an argument list.
          *
@@ -1210,7 +1221,7 @@ abstract class WhoopDatabase : RoomDatabase() {
             MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30,
             MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36,
             MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41,
-            MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45,
+            MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45, MIGRATION_45_46,
         )
 
         private fun build(appContext: Context): WhoopDatabase =

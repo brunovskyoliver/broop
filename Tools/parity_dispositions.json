@@ -1118,6 +1118,46 @@
       "identity_sha256": "8441204e7a91e15f43eb2fcc73e79556351db3c1b51bcaae61064aeb80c6e5dc",
       "platform": "kotlin",
       "rationale": "Kotlin models the auto-save verdict as a data class with a nullable token and this derived flag. Swift models it as the enum cases `.save(token:)` and `.suggest`, so the flag is the case itself."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/DeviceRegistryDao.kt::deleteWorkoutTypeLabelsFor/1#1",
+      "identity_sha256": "a9096b4ffef1eb92deee87ae19f8002abeed62b2b16b553139a2d5863d6285a6",
+      "platform": "kotlin",
+      "rationale": "Room @Query DAO method clearing one device's workoutTypeLabel rows. Swift deletes every table in DeviceRegistryStore.deviceScopedTables in one loop, so there is no per-table Swift function to pair with."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/DeviceRegistryDao.kt::reKeyWorkoutTypeLabels/2#1",
+      "identity_sha256": "14496019a427071378a91ab4a0b30b1b350ee367c95c7162a71fb6dca7f392b4",
+      "platform": "kotlin",
+      "rationale": "Room @Query DAO method moving workoutTypeLabel rows to an adopted serial id. Swift re-keys every table in DeviceRegistryStore.deviceScopedTables in one loop, so there is no per-table Swift function to pair with."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::upsertWorkoutTypeLabel/1#1",
+      "identity_sha256": "010f8e05b5d88305857544ddaedd734ce079c1f6bcfc92b916d34179ff7b5056",
+      "platform": "kotlin",
+      "rationale": "Room @Insert DAO method writing one workoutTypeLabel row as given. The rule about keeping the first guess is in WhoopRepository.recordWorkoutTypeLabel, because SQLite's own upsert needs API 30; Swift has both in one SQL statement in WhoopStore.upsertWorkoutTypeLabel. WorkoutTypeLabelTest and WorkoutTypeLabelStoreTests pin the same results."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopRepository.kt::workoutTypeLabelsUnion/3#1",
+      "identity_sha256": "de7c5b41e39e246a9db851d8babbb802f1e6190f82ef853f8f770b21a651fc21",
+      "platform": "kotlin",
+      "rationale": "Reads workoutTypeLabel across the active, archived and canonical straps. The Swift equivalent is a private method of the app-layer Repository under Strand/, outside the scanned package scope."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDatabase.kt::migrate/1#44",
+      "identity_sha256": "df1cae3a8eada8b923bfbde744db6af7eeb810902e0707bdd578c86dd49d108e",
+      "platform": "kotlin",
+      "rationale": "Room Migration.migrate override of MIGRATION_45_46, the workoutTypeLabel table. GRDB registers each migration as a closure (`v53-workout-type-label`), so there is no Swift function to pair with; schema_oracle.json pins both tables to one shape."
     }
   ]
 }

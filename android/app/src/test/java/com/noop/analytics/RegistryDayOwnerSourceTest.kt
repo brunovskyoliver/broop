@@ -84,6 +84,7 @@ class RegistryDayOwnerSourceTest {
         override suspend fun deleteLiveSessionsFor(deviceId: String) {}
         override suspend fun deleteDismissedWorkoutsFor(deviceId: String) {}
         override suspend fun deleteDismissedSleepsFor(deviceId: String) {}
+        override suspend fun deleteWorkoutTypeLabelsFor(deviceId: String) {}
         override suspend fun deleteLiftExercisesFor(deviceId: String) {}
         override suspend fun deleteLiftProgramsFor(deviceId: String) {}
         override suspend fun deleteLiftProgramItemsFor(deviceId: String) {}
@@ -122,6 +123,7 @@ class RegistryDayOwnerSourceTest {
         override suspend fun reKeyLiveSessions(from: String, to: String) {}
         override suspend fun reKeyDismissedWorkouts(from: String, to: String) {}
         override suspend fun reKeyDismissedSleeps(from: String, to: String) {}
+        override suspend fun reKeyWorkoutTypeLabels(from: String, to: String) {}
         override suspend fun reKeyLiftExercises(from: String, to: String) {}
         override suspend fun reKeyLiftPrograms(from: String, to: String) {}
         override suspend fun reKeyLiftProgramItems(from: String, to: String) {}
