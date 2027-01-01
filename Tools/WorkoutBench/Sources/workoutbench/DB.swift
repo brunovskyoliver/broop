@@ -170,10 +170,11 @@ extension ReadOnlyDB {
         var out: [LabelRow] = []
         // A card-saved row is a manual row that is either the generic "Workout" or still carries the
         // classifier's class (newer builds store the suggested sport). The column postdates some
-        // database copies, so its presence is checked rather than assumed.
+        // database copies, so its presence is checked rather than assumed. A confidence on its own is a
+        // guess of "other", which the wearer may since have given a sport.
         var hasClass = false
         try query("PRAGMA table_info(workout)") { if ReadOnlyDB.str($0, 1) == "suggestedClass" { hasClass = true } }
-        let card = "source = 'manual' AND (sport = 'Workout'" + (hasClass ? " OR suggestedClass IS NOT NULL)" : ")")
+        let card = "source = 'manual' AND (sport = 'Workout'" + (hasClass ? " OR suggestedClass IS NOT NULL OR suggestedClassConfidence IS NOT NULL)" : ")")
         let sql = """
         SELECT deviceId, startTs, endTs, sport, source, (\(card)) FROM workout
         WHERE startTs < \(to) AND endTs > \(from) AND endTs > startTs
