@@ -14,8 +14,8 @@ import WhoopProtocol
 //
 // WHAT IT REPLAYS. One `WorkoutDetector.detect` call per local calendar day over that day's HR, gravity
 // and step streams, then `WorkoutTypeClassifier` per session: the shape of `AnalyticsEngine.analyzeDay`.
-// It does not replay the suggestion card's rolling 48-hour scan, so a session across midnight is cut
-// here exactly as daily scoring cuts it.
+// Like the app's own detection (`Repository.detectWorkouts`), each day also reads six hours past midnight
+// and keeps the sessions that started in the day, so a session across midnight is whole.
 
 struct Args {
     var db = ""
@@ -33,6 +33,7 @@ struct Args {
     var from: String?
     var weight: Double?
     var height: Double?
+    var sex: String?
 }
 var a = Args()
 var it = CommandLine.arguments.dropFirst().makeIterator()
@@ -52,6 +53,7 @@ while let k = it.next() {
     case "--labels": a.labels = it.next()
     case "--from": a.from = it.next()
     case "--weight": a.weight = Double(it.next() ?? "")
+    case "--sex": a.sex = it.next()
     case "--height": a.height = Double(it.next() ?? "")
     default: FileHandle.standardError.write(Data("unknown argument \(k)\n".utf8)); exit(2)
     }
@@ -61,9 +63,10 @@ guard !a.db.isEmpty else {
     usage: workoutbench --db <sqlite> [--stream-device <id>] [--age <years>] [--hrmax <bpm>] [--rest <bpm>]
                         [--tz <identifier>] [--include-card-saved] [--list-unlabelled] [--funnel]
                         [--csv <path>] [--labels <csv>] [--from <yyyy-MM-dd>] [--weight <kg>] [--height <cm>]
-                        [--training-dir <dir>]
+                        [--sex <male|female|nonbinary>] [--training-dir <dir>]
 
-      --stream-device       deviceId the raw streams are stored under (default: the one with most HR rows)
+      --stream-device       deviceId the raw streams are stored under (default: every WHOOP,
+                            the active one first, as the app reads them)
       --age / --hrmax       HRmax the days are scored against: --hrmax, else Tanaka from --age, else the
                             detector's own estimate. Pass what the app uses or the replay is not the app's.
       --rest                resting HR for every day (default: each day's stored dailyMetric.restingHr,
@@ -77,7 +80,9 @@ guard !a.db.isEmpty else {
                             header line whose first field is "start". Optional columns 4-6 are the
                             reference device's avg HR, max HR and active kcal for that session; when
                             present they are printed beside the detected session's own figures.
-      --weight / --height   profile used for session calories (default 70 kg / 170 cm). Match the app.
+      --weight / --height / --sex
+                            profile used for session calories (default 70 kg / 170 cm / nonbinary). Match the
+                            app. Awake resting HR and VO2max come from the database, as in the app.
       --include-card-saved  also score rows saved from the suggestion card (manual rows that are a generic
                             "Workout" or still carry the classifier's class). They are the detector's own
                             output and inflate recall.
@@ -90,8 +95,8 @@ guard !a.db.isEmpty else {
 }
 
 let db = try ReadOnlyDB(path: a.db)
-guard let device = try a.streamDevice ?? db.busiestStreamDevice(),
-      let (firstHrTs, lastTs) = try db.hrRange(device: device) else {
+let devices = try a.streamDevice.map { [$0] } ?? db.strapIds()
+guard !devices.isEmpty, let (firstHrTs, lastTs) = try db.hrRange(devices: devices) else {
     print("no HR samples in this database"); exit(1)
 }
 var firstTs = firstHrTs
@@ -114,9 +119,25 @@ if let from = a.from {
     }
     firstTs = max(firstTs, Int(d.timeIntervalSince1970))
 }
-let restByDay = try db.restingHRByDay()
+let restByDay = try db.restingHRByDay(devices: devices)
 let maxHR = StrainScorer.effortMaxHR(override: a.hrmax, age: a.age ?? 0)
-let profile = UserProfile(weightKg: a.weight ?? 70, heightCm: a.height ?? 170, age: a.age ?? 30)
+let baseProfile = UserProfile(weightKg: a.weight ?? 70, heightCm: a.height ?? 170, age: a.age ?? 30,
+                              sex: a.sex ?? "nonbinary")
+// The energy anchors the app adds (`Repository.refreshEnergyAnchors`): the awake resting HR from the 14 days
+// before, and the newest VO2max. The app reads them on the day it detects, so here they are as of that day.
+let wakeFloors = try db.metric(StressMonitor.wakeFloorKey, devices: devices.reversed() + devices.reversed().map { $0 + "-noop" })
+let vo2max = try db.metric("vo2max", devices: ["apple-health"])
+func profile(on day: Date, key: String) -> UserProfile {
+    var p = baseProfile
+    let floors = stride(from: StressMonitor.baselineWindowDays, through: 1, by: -1).map { back in
+        wakeFloors[dayKey.string(from: cal.date(byAdding: .day, value: -back, to: day)!)]
+    }
+    p.awakeRestingHR = Calories.awakeRestingHR(priorFloors: floors)?.rounded()
+    p.vo2max = vo2max.filter { $0.key <= key }.max { $0.key < $1.key }?.value
+    return p
+}
+/// `Repository.detectionTailS`.
+let detectionTailS = 6 * 3_600
 
 // MARK: - Replay
 
@@ -142,16 +163,21 @@ while Int(dayStart.timeIntervalSince1970) <= lastTs {
     let next = cal.date(byAdding: .day, value: 1, to: dayStart)!
     let from = Int(dayStart.timeIntervalSince1970), to = Int(next.timeIntervalSince1970)
     let key = dayKey.string(from: dayStart)
+    let dayProfile = profile(on: dayStart, key: key)
     dayStart = next
-    let st = try db.streams(device: device, from: from, to: to)
-    guard !st.hr.isEmpty else { continue }
+    let st = try db.streams(devices: devices, from: from, to: min(lastTs, to + detectionTailS) + 1)
+    guard st.hr.count >= 2, st.hr[0].ts < to else { continue }
     days += 1
     // The day's own resting HR, else the latest one before it: the app's rule (`Repository.detectWorkouts`).
     let rest = a.rest ?? (restByDay[key] ?? restByDay.filter { $0.key < key }.max { $0.key < $1.key }?.value).map(Double.init)
     var funnel: WorkoutDetector.DetectionFunnel?
     let found = WorkoutDetector.detect(hr: st.hr, gravity: st.grav, restingHR: rest, maxHR: maxHR,
-                                       age: a.age, profile: profile, funnel: { funnel = $0 },
+                                       age: a.age, profile: dayProfile, funnel: { funnel = $0 },
                                        steps: st.steps)
+        .filter { f in
+            // A session the day before already saw whole is not counted twice.
+            f.start >= from && f.start < to && !sessions.contains { $0.s.start < f.end && f.start < $0.s.end }
+        }
     if let f = funnel {
         let line = WorkoutDetector.detectionFunnelLine(day: key, funnel: f)
         if a.funnel { print(line) }
@@ -226,14 +252,14 @@ let candidates = Scoring.dedup(
 var scorable: [(LabelRow, Double)] = []
 var uncovered: [(LabelRow, Double)] = []
 for l in candidates {
-    let st = try db.streams(device: device, from: l.startTs, to: l.endTs)
+    let st = try db.streams(devices: devices, from: l.startTs, to: l.endTs)
     let cover = WorkoutDetector.hrCoveragePct(sampleTs: st.hr.map(\.ts), start: l.startTs, end: l.endTs) ?? 0
     if cover >= 50 { scorable.append((l, cover)) } else { uncovered.append((l, cover)) }
 }
 
 // MARK: - Report
 
-print("WORKOUTBENCH  db=\((a.db as NSString).lastPathComponent)  streams=\(device)  tz=\(a.tz.identifier)")
+print("WORKOUTBENCH  db=\((a.db as NSString).lastPathComponent)  streams=\(devices.joined(separator: "+"))  tz=\(a.tz.identifier)")
 print("  days with HR: \(days)  (\(dayKey.string(from: date(firstTs))) to \(dayKey.string(from: date(lastTs))))")
 print("  HRmax: \(maxHR.map { String(format: "%.0f", $0) } ?? "detector estimate")"
       + "  resting HR: \(a.rest.map { String(format: "%.0f (fixed)", $0) } ?? "stored per day, \(restByDay.count) days known")")
@@ -268,7 +294,7 @@ for (l, cover) in scorable {
         if let r = l.reference {
             line += "  | ref avg=\(Int(r.avgHR.rounded())) max=\(Int(r.maxHR.rounded())) activeKcal=\(Int(r.activeKcal.rounded()))"
         }
-        let inLabel = (try? db.streams(device: device, from: l.startTs, to: l.endTs + 1).hr.map(\.bpm)) ?? []
+        let inLabel = (try? db.streams(devices: devices, from: l.startTs, to: l.endTs + 1).hr.map(\.bpm)) ?? []
         if !inLabel.isEmpty {
             line += "  | strap in label avg=\(inLabel.reduce(0, +) / inLabel.count) max=\(inLabel.max()!)"
         }

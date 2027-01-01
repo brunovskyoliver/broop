@@ -76,27 +76,47 @@ extension ReadOnlyDB {
         return found
     }
 
-    /// The `deviceId` holding the most HR, packed hours included: the strap whose streams a replay reads.
-    func busiestStreamDevice() throws -> String? {
-        let packed = try hasTable("rawChunk")
-            ? " UNION ALL SELECT deviceId, SUM(n) AS c FROM rawChunk WHERE stream = \(RawStream.hr.rawValue) GROUP BY deviceId" : ""
-        var out: String?
-        try query("""
-            SELECT deviceId FROM (SELECT deviceId, COUNT(*) AS c FROM hrSample GROUP BY deviceId\(packed))
-            GROUP BY deviceId ORDER BY SUM(c) DESC, deviceId LIMIT 1
-            """) { out = ReadOnlyDB.str($0, 0) }
-        return out
+    /// The straps the app reads as one history: the active one first, then the other registered WHOOPs, then
+    /// the canonical id (`Repository.rawWhoopSourceIds`). On a store from before the registry, the id
+    /// holding the most HR.
+    func strapIds() throws -> [String] {
+        var ids: [String] = []
+        if try hasTable("pairedDevice") {
+            try query("SELECT id FROM pairedDevice WHERE brand = 'WHOOP' COLLATE NOCASE ORDER BY status <> 'active', id = 'my-whoop', id") {
+                if let id = ReadOnlyDB.str($0, 0) { ids.append(id) }
+            }
+        }
+        if !ids.isEmpty { return ids.contains("my-whoop") ? ids : ids + ["my-whoop"] }
+        try query("SELECT deviceId FROM hrSample GROUP BY deviceId ORDER BY COUNT(*) DESC LIMIT 1") {
+            if let id = ReadOnlyDB.str($0, 0) { ids.append(id) }
+        }
+        return ids
     }
 
-    func hrRange(device: String) throws -> (Int, Int)? {
-        let d = ReadOnlyDB.quoted(device)
+    private func inList(_ ids: [String]) -> String { "(" + ids.map(ReadOnlyDB.quoted).joined(separator: ",") + ")" }
+
+    func hrRange(devices: [String]) throws -> (Int, Int)? {
+        let d = inList(devices)
         let packed = try hasTable("rawChunk")
-            ? " UNION ALL SELECT MIN(hourStart), MAX(maxTs) FROM rawChunk WHERE stream = \(RawStream.hr.rawValue) AND deviceId = \(d)" : ""
+            ? " UNION ALL SELECT MIN(hourStart), MAX(maxTs) FROM rawChunk WHERE stream = \(RawStream.hr.rawValue) AND deviceId IN \(d)" : ""
         var out: (Int, Int)?
-        try query("SELECT MIN(a), MAX(b) FROM (SELECT MIN(ts) AS a, MAX(ts) AS b FROM hrSample WHERE deviceId = \(d)\(packed))") {
+        try query("SELECT MIN(a), MAX(b) FROM (SELECT MIN(ts) AS a, MAX(ts) AS b FROM hrSample WHERE deviceId IN \(d)\(packed))") {
             if !ReadOnlyDB.isNull($0, 0) { out = (ReadOnlyDB.int($0, 0), ReadOnlyDB.int($0, 1)) }
         }
         return out
+    }
+
+    /// Several straps as one history, the way the app reads them: on a shared second the first id wins, and
+    /// steps come from one strap only, because two cumulative counters must not interleave.
+    func streams(devices: [String], from: Int, to: Int) throws -> DayStreams {
+        let each = try devices.map { try streams(device: $0, from: from, to: to) }
+        guard each.count > 1 else { return each.first ?? DayStreams() }
+        func union<T>(_ lists: [[T]], _ ts: (T) -> Int) -> [T] {
+            var seen = Set<Int>()
+            return lists.flatMap { $0 }.filter { seen.insert(ts($0)).inserted }.sorted { ts($0) < ts($1) }
+        }
+        return DayStreams(hr: union(each.map(\.hr), \.ts), grav: union(each.map(\.grav), \.ts),
+                          steps: each.first { !$0.steps.isEmpty }?.steps ?? [])
     }
 
     /// The packed hours of one stream that touch [from, to), decoded by the app's codec. Empty on a
@@ -155,11 +175,12 @@ extension ReadOnlyDB {
 
     /// The wearer's own answers to "what was this?" (`workoutTypeLabel`). A nil sport means "not a workout".
     /// Empty on a database from before that table.
-    func confirmedTypes() throws -> [(start: Int, end: Int, sport: String?)] {
+    func confirmedTypes() throws -> [ConfirmedType] {
         guard try hasTable("workoutTypeLabel") else { return [] }
-        var out: [(start: Int, end: Int, sport: String?)] = []
-        try query("SELECT startTs, endTs, sport FROM workoutTypeLabel WHERE endTs > startTs ORDER BY labelledAt, startTs") {
-            out.append((ReadOnlyDB.int($0, 0), ReadOnlyDB.int($0, 1), ReadOnlyDB.str($0, 2)))
+        var out: [ConfirmedType] = []
+        try query("SELECT startTs, endTs, sport, labelledAt FROM workoutTypeLabel WHERE endTs > startTs ORDER BY labelledAt, startTs") {
+            out.append(ConfirmedType(start: ReadOnlyDB.int($0, 0), end: ReadOnlyDB.int($0, 1), sport: ReadOnlyDB.str($0, 2),
+                                     answeredAt: ReadOnlyDB.int($0, 3)))
         }
         return out
     }
@@ -189,15 +210,27 @@ extension ReadOnlyDB {
         return out
     }
 
-    /// Stored resting HR per local day key ("yyyy-MM-dd"). A computed ("-noop") row wins a shared day,
-    /// since that is the value the app scores the day against.
-    func restingHRByDay() throws -> [String: Int] {
+    /// Stored resting HR per local day key ("yyyy-MM-dd"), by the app's rule (`Repository.mergeDaily`): an
+    /// imported strap value wins over the computed ("-noop") one, and the first strap wins over the next.
+    func restingHRByDay(devices: [String]) throws -> [String: Int] {
         var out: [String: Int] = [:]
-        let sql = """
-        SELECT day, restingHr FROM dailyMetric WHERE restingHr IS NOT NULL
-        ORDER BY (deviceId LIKE '%-noop') ASC
-        """
-        try query(sql) { if let d = ReadOnlyDB.str($0, 0) { out[d] = ReadOnlyDB.int($0, 1) } }
+        for id in devices.map({ $0 + "-noop" }).reversed() + devices.reversed() {
+            try query("SELECT day, restingHr FROM dailyMetric WHERE restingHr IS NOT NULL AND deviceId = \(ReadOnlyDB.quoted(id))") {
+                if let d = ReadOnlyDB.str($0, 0) { out[d] = ReadOnlyDB.int($0, 1) }
+            }
+        }
+        return out
+    }
+
+    /// One stored metric per day. Later ids in `devices` win a shared day.
+    func metric(_ key: String, devices: [String]) throws -> [String: Double] {
+        guard try hasTable("metricSeries") else { return [:] }
+        var out: [String: Double] = [:]
+        for id in devices {
+            try query("SELECT day, value FROM metricSeries WHERE key = \(ReadOnlyDB.quoted(key)) AND deviceId = \(ReadOnlyDB.quoted(id))") {
+                if let d = ReadOnlyDB.str($0, 0) { out[d] = ReadOnlyDB.dbl($0, 1) }
+            }
+        }
         return out
     }
 }

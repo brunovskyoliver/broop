@@ -41,8 +41,13 @@ def overlap(a, b):
 
 
 def merge_sessions(copies):
-    """One row per session across database copies: the one with the most motion data wins, then the later copy."""
-    rows = [(-s["motionCoverage"], -i, s["start"], s) for i, rows in enumerate(copies) for s in rows]
+    """One row per session across database copies: the one with more minutes of motion wins, then the later copy.
+
+    Minutes, not coverage: a copy taken mid-workout holds a short session that is fully covered.
+    """
+    def minutes(s):
+        return round(s["motionCoverage"] * (s["end"] - s["start"]) / 60)
+    rows = [(-minutes(s), -i, s["start"], s) for i, rows in enumerate(copies) for s in rows]
     kept = []
     for *_, s in sorted(rows, key=lambda r: r[:3]):
         if not any(overlap(s, k) for k in kept):
@@ -52,9 +57,8 @@ def merge_sessions(copies):
 
 def merge_labels(labels):
     """Drop a label that repeats a more trusted one. Of two answers by the wearer, the later one wins."""
-    ranked = sorted(enumerate(labels), key=lambda p: (ORIGIN_RANK[p[1]["origin"]], -p[0]))
     kept = []
-    for _, l in ranked:
+    for l in sorted(labels, key=lambda l: (ORIGIN_RANK[l["origin"]], -l["answeredAt"], l["start"])):
         if not any(overlap(l, k) >= 0.5 * min(l["end"] - l["start"], k["end"] - k["start"]) for k in kept):
             kept.append(l)
     return sorted(kept, key=lambda l: l["start"])
@@ -63,8 +67,9 @@ def merge_labels(labels):
 def join(sessions, labels):
     """Give each label to the session it overlaps most, if it covers at least half of that session.
 
-    Sets `label` on every session: a class, "none", "" (no label) or "ambiguous" (touches a label that is
-    not its own, like the walk out of a lift, or is claimed by two).
+    Sets `label` on every session: a class, "none", "" (no label) or "ambiguous": claimed by two, touching
+    only a label that is not its own, like the walk out of a lift, or sharing a tenth of its time or more
+    with a label of another type.
     """
     claims = {}
     for l in labels:
@@ -74,7 +79,8 @@ def join(sessions, labels):
     out = []
     for s in sessions:
         own = claims.get(s["start"], [])
-        if len(own) == 1:
+        mixed = own and any(l["type"] != own[0] and overlap(s, l) >= 0.1 * (s["end"] - s["start"]) for l in labels)
+        if len(own) == 1 and not mixed:
             label = own[0]
         else:
             label = "ambiguous" if own or any(overlap(s, l) for l in labels) else ""
@@ -88,6 +94,8 @@ def time_split(rows):
     if not rows:
         return [], []
     cut = rows[min(len(rows) - 1, round(len(rows) * (1 - TEST_SHARE)))]["day"]
+    if cut == rows[0]["day"]:   # most labels on the first day: the early part is that day, not nothing
+        cut = next((r["day"] for r in rows if r["day"] > cut), cut)
     return [r for r in rows if r["day"] < cut], [r for r in rows if r["day"] >= cut]
 
 

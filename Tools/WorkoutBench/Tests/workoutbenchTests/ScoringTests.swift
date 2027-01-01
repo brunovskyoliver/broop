@@ -74,7 +74,9 @@ final class ScoringTests: XCTestCase {
         let out = TrainingLabel.all(
             stored: [row(0, "Strength Training", "manual", saved: true), row(200, "Workout", "apple-health"),
                      row(400, "TraditionalStrengthTraining", "apple-health"), row(600, "Walking", "manual")],
-            confirmed: [(0, 100, "Cycling"), (800, 900, nil), (1000, 1100, "Other"), (1200, 1300, "Skiing")])
+            confirmed: [("Cycling", 0), (nil, 800), ("Other", 1000), ("Skiing", 1200)].map {
+                ConfirmedType(start: $0.1, end: $0.1 + 100, sport: $0.0)
+            })
         XCTAssertEqual(out.map(\.type), ["cycle", "none", "other", "other", "strength", "walk"])
         XCTAssertEqual(out.map(\.origin), ["confirmed", "confirmed", "confirmed", "confirmed", "device", "manual"])
     }

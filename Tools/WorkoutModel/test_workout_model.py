@@ -17,8 +17,8 @@ def session(start, end, motion=1.0, **kw):
     return span(start, end, motionCoverage=motion, **kw)
 
 
-def label(start, end, type, origin="device"):
-    return span(start, end, type=type, origin=origin)
+def label(start, end, type, origin="device", at=0):
+    return span(start, end, type=type, origin=origin, answeredAt=at)
 
 
 def synthetic(per_class, seed=1):
@@ -49,12 +49,21 @@ class Joining(unittest.TestCase):
     def test_a_label_covering_under_half_the_session_is_not_used(self):
         self.assertEqual(self.labels([session(0, 10000)], [label(0, 4000, "strength")]), ["ambiguous"])
 
+    def test_a_lift_and_a_walk_in_one_session_are_ambiguous(self):
+        s = [session(0, 3600)]
+        self.assertEqual(self.labels(s, [label(0, 2100, "strength"), label(2100, 3600, "walk")]), ["ambiguous"])
+        self.assertEqual(self.labels(s, [label(0, 3400, "strength"), label(3400, 9000, "walk")]), ["strength"])
+
+    def test_a_copy_taken_mid_workout_does_not_win(self):
+        early, whole = session(0, 1200, 1.0, tag="early"), session(0, 3600, 0.99, tag="whole")
+        self.assertEqual([s["tag"] for s in m.merge_sessions([[early], [whole]])], ["whole"])
+
     def test_two_labels_on_one_session_are_ambiguous(self):
         self.assertEqual(self.labels([session(0, 2000)], [label(0, 1000, "walk"), label(1000, 2000, "run")]), ["ambiguous"])
 
     def test_the_wearers_latest_answer_beats_an_earlier_one_and_the_watch(self):
-        got = m.merge_labels([label(0, 1000, "run", "confirmed"), label(0, 1000, "strength"),
-                              label(0, 1000, "walk", "confirmed"), label(5000, 6000, "run", "manual")])
+        got = m.merge_labels([label(0, 1000, "walk", "confirmed", at=9), label(0, 1000, "strength"),
+                              label(0, 1000, "run", "confirmed", at=5), label(5000, 6000, "run", "manual")])
         self.assertEqual([l["type"] for l in got], ["walk", "run"])
 
     def test_a_copy_whose_motion_expired_does_not_replace_the_older_copy(self):
@@ -69,6 +78,10 @@ class Scoring(unittest.TestCase):
         train, test = m.time_split(rows)
         self.assertLess(max(r["day"] for r in train), min(r["day"] for r in test))
         self.assertEqual(len(train) + len(test), 40)
+
+    def test_split_keeps_a_crowded_first_day_as_the_early_part(self):
+        train, test = m.time_split([session(i, i + 1, day="1" if i < 9 else "2") for i in range(10)])
+        self.assertEqual((len(train), len(test)), (9, 1))
 
     def test_no_model_and_no_score_with_too_few_labels(self):
         lines, models = m.train_and_score(synthetic({"strength": 30, "walk": 4}))
