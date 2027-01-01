@@ -241,6 +241,19 @@ Pass the HRmax the app scores with (`--hrmax`, or `--age` for Tanaka), or the re
 Sessions that overlap no label are a volume figure, not a false-alarm count: an unlogged walk is a
 real bout.
 
+`Tools/WorkoutModel` trains a small workout type model on the features WorkoutBench exports and scores it
+against `WorkoutTypeClassifier` on the same sessions. One command does the replay, the label join, the
+training and the comparison. It splits by time, refuses to report a type with too few labels, and writes
+only outside the repository. The app keeps about 30 days of motion data, so keep each copy and pass them
+all: a label without its motion cannot be used.
+
+```bash
+cd Tools/WorkoutModel
+uv run --script workout_model.py --db /path/to/copy.sqlite --labels /path/to/labels.csv --out /path/outside/repo \
+  -- --age <years> --weight <kg> --height <cm> --tz <zone>
+uv run --script test_workout_model.py                                # synthetic sessions, no DB
+```
+
 Always pass a **copy** of the database. The harness opens it read-only, but a live app writing
 underneath a measurement makes the measurement unreproducible, which violates R3.
 

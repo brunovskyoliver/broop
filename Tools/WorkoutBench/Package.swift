@@ -16,9 +16,12 @@ let package = Package(
     dependencies: [
         .package(path: "../../Packages/StrandAnalytics"),
         .package(path: "../../Packages/WhoopProtocol"),
+        // Only for `RawChunkCodec`: closed hours of the streams are packed, and the app's own decoder reads
+        // them. The store itself is never opened through it, so no migration can run on the copy.
+        .package(path: "../../Packages/WhoopStore"),
     ],
     targets: [
-        .executableTarget(name: "workoutbench", dependencies: ["StrandAnalytics", "WhoopProtocol"]),
+        .executableTarget(name: "workoutbench", dependencies: ["StrandAnalytics", "WhoopProtocol", "WhoopStore"]),
         // The scoring primitives are pure functions over time spans, so they are unit-testable without a
         // database. `swift test` here needs no health data and no `--db` argument.
         .testTarget(name: "workoutbenchTests", dependencies: ["workoutbench"]),
