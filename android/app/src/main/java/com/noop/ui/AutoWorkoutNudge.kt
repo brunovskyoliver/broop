@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.analytics.AutoWorkoutDetector
 import com.noop.analytics.AutoWorkoutDetectorTrace
 import com.noop.data.DailyMetric
@@ -96,24 +97,27 @@ fun AutoWorkoutNudgeCard(
     val enabled = remember { NoopPrefs.autoDetectWorkouts(context) }
     if (!enabled) return
 
-    // One session at a time: the newest open suggestion, else the newest saved one still on a guess.
-    var suggestion by remember { mutableStateOf<WorkoutAutoDetect.Suggestion?>(null) }
-    var saved by remember { mutableStateOf<WorkoutRow?>(null) }
-    // Starts answered on this screen. The write runs on the ViewModel's scope and may land after the next
-    // scan, so an answered session is also skipped here. Every answer triggers a scan for the next one.
+    // One session at a time: the newest open suggestion, else the newest saved one still on a guess. Both
+    // lists are held, so an answer moves to the next session without reading a week of raw streams again.
+    var suggestions by remember { mutableStateOf(emptyList<WorkoutAutoDetect.Suggestion>()) }
+    var unanswered by remember { mutableStateOf(emptyList<WorkoutRow>()) }
+    // Starts answered here. The write runs on the ViewModel's scope and may land after the next load.
     var answered by remember { mutableStateOf(emptySet<Long>()) }
+    val workouts by viewModel.workouts.collectAsStateWithLifecycle()
+    val typeAnswers by viewModel.typeAnswers.collectAsStateWithLifecycle()
 
-    LaunchedEffect(days, enabled, answered) {
-        suggestion = runCatching { autoDetectCandidate(viewModel, context, days, answered) }.getOrNull()
-        saved = if (suggestion != null) null else runCatching {
-            WorkoutAutoDetect.awaitingType(viewModel.repo, viewModel.deviceId).firstOrNull { it.startTs !in answered }
-        }.getOrNull()
+    LaunchedEffect(days, enabled) {
+        suggestions = runCatching { openSuggestions(viewModel, context, days) }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(days, workouts, typeAnswers) {
+        unanswered = runCatching {
+            WorkoutAutoDetect.awaitingType(viewModel.repo, viewModel.deviceId)
+        }.getOrDefault(emptyList())
     }
 
-    val w = suggestion
-    val row = saved
+    val w = suggestions.firstOrNull { it.startSec !in answered }
+    val row = if (w != null) null else unanswered.firstOrNull { it.startTs !in answered }
     val start = w?.startSec ?: row?.startTs ?: return
-    if (start in answered) return
     val end = w?.endSec ?: row?.endTs ?: return
     val guess = if (w != null) w.suggestedClass else row?.suggestedClass
     val timeFormatter = remember(locale) {
@@ -157,22 +161,20 @@ fun AutoWorkoutNudgeCard(
 }
 
 /**
- * The card's suggestion: the newest open one from [WorkoutAutoDetect.openSuggestions] (the last
+ * The card's suggestions, newest first: the open ones from [WorkoutAutoDetect.openSuggestions] (the last
  * [WorkoutAutoDetect.SUGGESTION_LIFETIME_DAYS] days, saved and dismissed spans excluded; sessions that
  * clear the auto-save bar are saved by the analysis pass and leave). Never writes anything. With Workouts
  * Test Centre active, the old detector's trace and shadow comparison are logged too, as before.
  */
-private suspend fun autoDetectCandidate(
+private suspend fun openSuggestions(
     viewModel: AppViewModel,
     context: android.content.Context,
     days: List<DailyMetric>,
-    answered: Set<Long>,
-): WorkoutAutoDetect.Suggestion? {
+): List<WorkoutAutoDetect.Suggestion> {
     if (com.noop.testcentre.TestCentre.from(context).active(com.noop.testcentre.TestDomain.WORKOUTS)) {
         runCatching { logAutoDetectShadow(viewModel, context, days) }
     }
     return WorkoutAutoDetect.openSuggestions(context, viewModel.repo, viewModel.deviceId, days)
-        .firstOrNull { it.startSec !in answered }
 }
 
 /** Workouts & GPS test mode: the old detector's trace and shadow comparison, as diagnostics only. */

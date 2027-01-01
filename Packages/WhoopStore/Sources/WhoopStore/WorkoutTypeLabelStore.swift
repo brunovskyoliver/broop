@@ -47,6 +47,14 @@ extension WhoopStore {
         }
     }
 
+    /// Drop the answer stored for one start, when an edit moved the session and its answer with it.
+    public func deleteWorkoutTypeLabel(deviceId: String, startTs: Int) async throws {
+        try syncWrite { db in
+            try db.execute(sql: "DELETE FROM workoutTypeLabel WHERE deviceId = ? AND startTs = ?",
+                           arguments: [deviceId, startTs])
+        }
+    }
+
     /// Answers about sessions starting in [from, to], oldest first.
     public func workoutTypeLabels(deviceId: String, from: Int, to: Int) async throws -> [WorkoutTypeLabel] {
         try syncRead { db in

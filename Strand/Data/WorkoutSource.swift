@@ -365,16 +365,16 @@ enum WorkoutSource: Equatable {
     /// from `old`. `steps` (#1058) has no sheet field at all, so it is carried like the others (#1444).
     static func preservingCaptured(_ row: WorkoutRow, from old: WorkoutRow?) -> WorkoutRow {
         guard let old else { return row }
-        // The classifier suggestion is captured analysis — carry it ONLY while the row stays
-        // sport="detected". An edit that relabels the session makes the suggestion stale metadata.
-        let stillDetected = row.sport == "detected"
+        // The classifier's output marks a type nobody confirmed. An edit that leaves the sport alone confirms
+        // nothing, so the mark stays; choosing another sport replaces the guess.
+        let sameSport = row.sport == old.sport
         return WorkoutRow(startTs: row.startTs, endTs: row.endTs, sport: row.sport,
                           source: row.source, durationS: row.durationS,
                           energyKcal: row.energyKcal, avgHr: row.avgHr,
                           maxHr: old.maxHr, strain: old.strain, distanceM: row.distanceM,
                           zonesJSON: old.zonesJSON, notes: old.notes, steps: old.steps,
-                          suggestedClass: stillDetected ? old.suggestedClass : nil,
-                          suggestedClassConfidence: stillDetected ? old.suggestedClassConfidence : nil)
+                          suggestedClass: sameSport ? old.suggestedClass : nil,
+                          suggestedClassConfidence: sameSport ? old.suggestedClassConfidence : nil)
     }
 
     /// The span cap a manual workout may cover, shared by both builders and the sheet's binding.
@@ -631,11 +631,15 @@ enum WorkoutMerge {
         let mergedNotes = notes.isEmpty ? nil : notes.joined(separator: " · ")
 
         let mergedSport = sport ?? resolvedSport(rows) ?? "Activity"
+        // Merging confirms no type: when every row behind the inherited sport is a guess, the result is one.
+        let behind = rows.filter { $0.sport == mergedSport }
+        let guess = sport == nil && behind.allSatisfy(WorkoutTypeAnswer.isGuess) ? behind.first : nil
 
         return WorkoutRow(startTs: start, endTs: end, sport: mergedSport, source: "manual",
                           durationS: durationS, energyKcal: energyKcal, avgHr: avgHr, maxHr: maxHr,
                           strain: nil, distanceM: distanceM, zonesJSON: nil, notes: mergedNotes,
                           steps: mergedSteps,
-                          suggestedClass: nil, suggestedClassConfidence: nil)
+                          suggestedClass: guess?.suggestedClass,
+                          suggestedClassConfidence: guess?.suggestedClassConfidence)
     }
 }

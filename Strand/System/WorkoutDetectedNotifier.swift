@@ -194,6 +194,9 @@ enum WorkoutDetectedNotifier {
     /// userInfo keys — local epoch-second identifiers only; the handlers re-resolve the row or suggestion.
     static let infoStartTs = "startTs"
     static let infoEndTs = "endTs"
+    /// The detector's guess, so "Not a workout" can keep what it answered.
+    static let infoGuess = "suggestedClass"
+    static let infoConfidence = "suggestedClassConfidence"
 
     /// `enabledDefaultsKey` is the Settings toggle, default ON since auto-save (a saved workout nobody is
     /// told about is how eleven lifts went unseen); `notifiedDefaultsKey` holds announced suggestion spans.
@@ -281,7 +284,8 @@ enum WorkoutDetectedNotifier {
             } else {
                 content.body = String(localized: "\(metrics). Save it?")
             }
-            if await post(content, category: suggestedCategoryId, startTs: bout.startTs, endTs: bout.endTs) {
+            if await post(content, category: suggestedCategoryId, startTs: bout.startTs, endTs: bout.endTs,
+                          guess: open.first { $0.startSec == bout.startTs }) {
                 // Mark settled only after a successful post: a failed delivery keeps its chance next pass.
                 var tokens = settled
                 for t in decision.settledTokens where !tokens.contains(t) { tokens.append(t) }
@@ -297,10 +301,12 @@ enum WorkoutDetectedNotifier {
 
     @discardableResult
     private static func post(_ content: UNMutableNotificationContent, category: String,
-                             startTs: Int, endTs: Int) async -> Bool {
+                             startTs: Int, endTs: Int, guess: DetectedWorkout? = nil) async -> Bool {
         content.categoryIdentifier = category
         content.sound = .default
         content.userInfo = [infoStartTs: startTs, infoEndTs: endTs]
+        if let g = guess?.suggestedClass { content.userInfo[infoGuess] = g }
+        if let c = guess?.suggestedClassConfidence { content.userInfo[infoConfidence] = c }
         do {
             try await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: requestId(startTs: startTs), content: content, trigger: nil))

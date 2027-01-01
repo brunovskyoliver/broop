@@ -24,6 +24,8 @@ class WorkoutTypeLabelTest {
                     stored[row.deviceId to row.startTs] = row
                     Unit
                 }
+                "pairedDevices" -> emptyList<PairedDeviceRow>()
+                "deleteWorkoutTypeLabel" -> { stored.remove((args[0] as String) to (args[1] as Long)); Unit }
                 "upsertWorkouts", "deleteWorkoutByKey", "deleteWorkoutsBySport", "insertDismissed" -> Unit
                 else -> throw UnsupportedOperationException(method.name)
             }
@@ -84,5 +86,23 @@ class WorkoutTypeLabelTest {
         assertEquals(true, WhoopRepository.isTypeGuess(guessed.copy(source = "a-noop", suggestedClass = null, suggestedClassConfidence = null)))
         assertEquals(false, WhoopRepository.isTypeGuess(guessed.copy(suggestedClass = null, suggestedClassConfidence = null)))
         assertEquals(false, WhoopRepository.isTypeGuess(guessed.copy(source = "apple-health")))
+    }
+
+    /** The dialog files its row under "my-whoop" even when the original and its answer sit under a strap id. */
+    @Test
+    fun anEditedAnswerKeepsItsStrapAndMovesWithTheWorkout() = runBlocking {
+        repo.recordWorkoutType(guessed, "Strength Training", "a")
+        repo.saveManualWorkout(guessed.copy(deviceId = "my-whoop", startTs = 160, endTs = 640), replacing = guessed)
+        repo.saveManualWorkout(guessed.copy(deviceId = "my-whoop", startTs = 160, endTs = 640, sport = "Running"),
+                               replacing = guessed.copy(startTs = 160, endTs = 640))
+        val label = stored.values.single()
+        assertEquals(listOf("a", 160L, 640L, "Running", "strength"),
+                     listOf(label.deviceId, label.startTs, label.endTs, label.sport, label.suggestedClass))
+    }
+
+    @Test
+    fun editingOnlyTheTimesOfAnUnansweredWorkoutIsNoAnswer() = runBlocking {
+        repo.saveManualWorkout(guessed.copy(endTs = 640), replacing = guessed)
+        assertEquals(emptyList<WorkoutTypeLabel>(), stored.values.toList())
     }
 }

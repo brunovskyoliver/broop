@@ -305,6 +305,8 @@ fun WorkoutsScreen(vm: AppViewModel) {
         item {
         WorkoutStartSection(vm, onAdd = { dialog = DialogTarget(null) })
         }
+        // The default shell has no Today card, so the question is asked here, as on iOS.
+        item { AutoWorkoutNudgeCard(viewModel = vm, days = recentDays) }
 
         if (allRows.isEmpty()) {
             item {

@@ -3146,6 +3146,7 @@ final class Repository: ObservableObject {
             return
         }
         _ = try? await store.upsertWorkouts([row], deviceId: deviceId)
+        if let old { await recordTypeEdit(from: old, to: row) }
     }
 
     /// Re-label a legacy detected bout: copy it to a manual strap row with the chosen sport, then delete
@@ -3192,7 +3193,6 @@ final class Repository: ObservableObject {
     /// (2026-09-21; Kotlin twin `WhoopRepository.dismissDetectedSpan`.)
     func dismissDetectedWorkout(startTs: Int, endTs: Int) async {
         guard endTs > startTs else { return }
-        await recordType(from: nil, startTs: startTs, endTs: endTs, sport: nil)
         var spans = dismissedDetectedSpans
         let token = "\(startTs):\(endTs)"
         if !spans.contains(token) { spans.append(token); dismissedDetectedSpans = spans }
@@ -3201,6 +3201,7 @@ final class Repository: ObservableObject {
                                                from: startTs - 86_400, to: endTs + 86_400,
                                                limit: 500)) ?? [])
             .filter { $0.sport == "detected" && $0.startTs < endTs && startTs < $0.endTs }
+        await recordType(from: rows.first, startTs: startTs, endTs: endTs, sport: nil)
         for row in rows {
             _ = try? await store.deleteWorkouts(deviceId: computedDeviceId, sport: row.sport,
                                                 from: row.startTs, to: row.startTs)
@@ -3599,9 +3600,13 @@ final class Repository: ObservableObject {
         return await saveDetectedWorkout(w)
     }
 
-    /// The notification's "Not a workout" action on a suggestion: the card's dismissal, by span.
-    func dismissDetectedSuggestion(startTs: Int, endTs: Int) async {
-        await recordType(from: nil, startTs: startTs, endTs: endTs, sport: nil)
+    /// The notification's "Not a workout" action on a suggestion, with the guess the notification carried.
+    func dismissDetectedSuggestion(startTs: Int, endTs: Int, guess: String?, confidence: Double?) async {
+        dismissSuggestedSpan(startTs: startTs, endTs: endTs)
+        await recordType(startTs: startTs, endTs: endTs, sport: nil, guess: guess, confidence: confidence)
+    }
+
+    private func dismissSuggestedSpan(startTs: Int, endTs: Int) {
         dismissDetectedSuggestion(DetectedWorkout(startSec: startTs, endSec: endTs, avgBpm: 0, peakBpm: 0,
                                                   durationMin: (endTs - startTs) / 60))
     }
@@ -3618,7 +3623,8 @@ final class Repository: ObservableObject {
             await recordType(from: r, startTs: r.startTs, endTs: r.endTs, sport: nil)
             await deleteWorkout(r)
         }
-        await dismissDetectedSuggestion(startTs: startTs, endTs: endTs)
+        // Only a deleted row is "not a workout". One the wearer renamed stays, and so does its answer.
+        dismissSuggestedSpan(startTs: startTs, endTs: endTs)
     }
 
     /// SAVE a suggested window as a manual row with the exact seconds and everything the detector
@@ -3648,12 +3654,14 @@ final class Repository: ObservableObject {
     // The wearer's answer about a session the detector found. Kept in its own table, with the guess it
     // answers, so it survives whatever later happens to the workout row. It feeds no score.
 
-    /// Rows from the last `suggestionLifetimeDays` whose type is still only the detector's guess, newest first.
-    func workoutsAwaitingType(now: Int = Int(Date().timeIntervalSince1970)) async -> [WorkoutRow] {
+    /// The rows of `loaded` from the last `suggestionLifetimeDays` whose type is still only the detector's
+    /// guess, newest first. Takes the rows the screen already has: a second workout scan would cost far more
+    /// than the question is worth.
+    func awaitingType(in loaded: [WorkoutRow], now: Int = Int(Date().timeIntervalSince1970)) async -> [WorkoutRow] {
         let from = now - WorkoutDetectedNotifier.suggestionLifetimeDays * 86_400
-        let rows = await workoutRows(from: from, to: now).filter(WorkoutTypeAnswer.isGuess)
+        let rows = loaded.filter { $0.startTs >= from && WorkoutTypeAnswer.isGuess($0) }
         guard !rows.isEmpty else { return [] }
-        let answered = Set(await workoutTypeLabels(from: from, to: now).map(\.startTs))
+        let answered = Set(await workoutTypeLabels(from: from, to: now).map(\.label.startTs))
         return rows.filter { !answered.contains($0.startTs) }.sorted { $0.startTs > $1.startTs }
     }
 
@@ -3674,7 +3682,7 @@ final class Repository: ObservableObject {
         guard let sport = answer.sport else {
             RouteStore.remove(startTs: row.startTs, sport: row.sport)
             await deleteWorkout(row)
-            await dismissDetectedSuggestion(startTs: row.startTs, endTs: row.endTs)
+            dismissSuggestedSpan(startTs: row.startTs, endTs: row.endTs)
             return
         }
         guard sport != row.sport else { return }
@@ -3695,14 +3703,21 @@ final class Repository: ObservableObject {
     }
 
     /// Changing the sport in the edit sheet is an answer too, when the type was the detector's or was
-    /// answered before. A generic sport names no type, so it is not one.
+    /// answered before. A generic sport alone names no type, so it is not one. An answer already given moves
+    /// with the session's start and end.
     private func recordTypeEdit(from old: WorkoutRow, to row: WorkoutRow) async {
-        guard old.sport != row.sport, !["Workout", "Activity"].contains(row.sport) else { return }
         let known = await workoutTypeLabels(from: old.startTs, to: old.startTs).first
-        guard known != nil || WorkoutTypeAnswer.isGuess(old) else { return }
-        await recordType(startTs: row.startTs, endTs: row.endTs, sport: row.sport,
-                         guess: known?.suggestedClass ?? old.suggestedClass,
-                         confidence: known?.suggestedClassConfidence ?? old.suggestedClassConfidence)
+        let renamed = old.sport != row.sport
+        if let known {
+            guard renamed || old.startTs != row.startTs || old.endTs != row.endTs else { return }
+            await recordType(startTs: row.startTs, endTs: row.endTs, sport: renamed ? row.sport : known.label.sport,
+                             guess: known.label.suggestedClass, confidence: known.label.suggestedClassConfidence)
+            if old.startTs != row.startTs, let store = await ensureStore() {
+                try? await store.deleteWorkoutTypeLabel(deviceId: known.deviceId, startTs: old.startTs)
+            }
+        } else if renamed, WorkoutTypeAnswer.isGuess(old), !["Workout", "Activity"].contains(row.sport) {
+            await recordType(from: old, startTs: row.startTs, endTs: row.endTs, sport: row.sport)
+        }
     }
 
     private func recordType(from row: WorkoutRow?, startTs: Int, endTs: Int, sport: String?) async {
@@ -3718,12 +3733,12 @@ final class Repository: ObservableObject {
             deviceId: deviceId)
     }
 
-    /// Answers about sessions starting in [from, to], across every retained strap.
-    private func workoutTypeLabels(from: Int, to: Int) async -> [WorkoutTypeLabel] {
+    /// Answers about sessions starting in [from, to], across every retained strap, the active one first.
+    private func workoutTypeLabels(from: Int, to: Int) async -> [(deviceId: String, label: WorkoutTypeLabel)] {
         guard let store = await ensureStore() else { return [] }
-        var out: [WorkoutTypeLabel] = []
+        var out: [(deviceId: String, label: WorkoutTypeLabel)] = []
         for id in rawPhysiologyReadIds(store: store) {
-            out += (try? await store.workoutTypeLabels(deviceId: id, from: from, to: to)) ?? []
+            out += ((try? await store.workoutTypeLabels(deviceId: id, from: from, to: to)) ?? []).map { (id, $0) }
         }
         return out
     }

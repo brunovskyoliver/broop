@@ -2444,26 +2444,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Save a retroactive / edited manual workout, then reload. [replacing] is the original on edit. */
     fun saveManualWorkout(row: WorkoutRow, replacing: WorkoutRow? = null) {
-        viewModelScope.launch {
-            runCatching { repository.saveManualWorkout(row, replacing) }
-            // #598: rescore the just-added workout from the strap's HR for its window NOW, so its average /
-            // peak HR, strain and calories appear immediately instead of waiting for the next analyze tick.
-            // No-ops when there's no strap HR for the window; never overrides a value the user typed.
-            rescoreAfterEdit()
-            loadWorkouts()
-            // #1195 follow-up: a manually added/edited workout writes back to Health Connect too, mirroring
-            // the live endWorkout path (iOS already syncs manual workouts to HealthKit via its query-based
-            // export). Opt-in; writes the same session + distance the live path does, under the same
-            // "noop-workout-*" client id (so a re-import skips it, no double-count). On ANY edit, delete the
-            // OLD workout's records first, then write fresh — matching iOS's delete-before-write. Deleting
-            // only when the start MOVED would leave a stale distance record when a same-start edit clears or
-            // drops the distance (writeExercise upserts the session but writes no distance record to
-            // overwrite it), or a moved-start record orphaned.
-            if (_hcWriteback.value) {
-                runCatching {
-                    replacing?.let { HealthConnectWriter.deleteExercise(appContext, it.startTs) }
-                    HealthConnectWriter.writeExercise(appContext, row, WorkoutSport.exerciseTypeForName(row.sport))
-                }
+        viewModelScope.launch { saveAndReload(row, replacing) }
+    }
+
+    private suspend fun saveAndReload(row: WorkoutRow, replacing: WorkoutRow?, answer: String? = null) {
+        runCatching {
+            repository.saveManualWorkout(row, replacing)
+            // After the row is durable and before any reload, so no screen asks about it again.
+            if (answer != null) repository.recordWorkoutType(row, answer, deviceId)
+        }
+        _typeAnswers.value += 1
+        // #598: rescore the just-added workout from the strap's HR for its window NOW, so its average /
+        // peak HR, strain and calories appear immediately instead of waiting for the next analyze tick.
+        // No-ops when there's no strap HR for the window; never overrides a value the user typed.
+        rescoreAfterEdit()
+        loadWorkouts()
+        // #1195 follow-up: a manually added/edited workout writes back to Health Connect too, mirroring
+        // the live endWorkout path (iOS already syncs manual workouts to HealthKit via its query-based
+        // export). Opt-in; writes the same session + distance the live path does, under the same
+        // "noop-workout-*" client id (so a re-import skips it, no double-count). On ANY edit, delete the
+        // OLD workout's records first, then write fresh — matching iOS's delete-before-write. Deleting
+        // only when the start MOVED would leave a stale distance record when a same-start edit clears or
+        // drops the distance (writeExercise upserts the session but writes no distance record to
+        // overwrite it), or a moved-start record orphaned.
+        if (_hcWriteback.value) {
+            runCatching {
+                replacing?.let { HealthConnectWriter.deleteExercise(appContext, it.startTs) }
+                HealthConnectWriter.writeExercise(appContext, row, WorkoutSport.exerciseTypeForName(row.sport))
             }
         }
     }
@@ -2476,39 +2483,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Counts stored answers: one can change no row and still has to clear its question. */
+    private val _typeAnswers = MutableStateFlow(0)
+    val typeAnswers: StateFlow<Int> = _typeAnswers.asStateFlow()
+
     /**
      * The wearer's answer about a saved row. The row takes the chosen sport but keeps the classifier's
-     * output, because its bounds are still the detector's. "Not a workout" removes it for good. Twin of
-     * Swift `Repository.answerType(_:_:)`.
+     * output, because its bounds are still the detector's. "Not a workout" removes it for good. One
+     * coroutine, so the answer and the row change never race. Twin of Swift `Repository.answerType(_:_:)`.
      */
     fun answerWorkoutType(row: WorkoutRow, answer: WorkoutTypeAnswer) {
         viewModelScope.launch {
             val sport = answer.sport
-            runCatching { repository.recordWorkoutType(row, sport, deviceId) }
             when {
                 sport == null -> {
+                    runCatching { repository.recordWorkoutType(row, null, deviceId) }
                     AutoWorkoutPrefs.dismissSpan(appContext, row.startTs, row.endTs)
-                    deleteWorkout(row)
+                    deleteAndReload(row)
                 }
-                row.source.lowercase().endsWith("-noop") -> relabelDetected(row, sport)
-                sport != row.sport -> saveManualWorkout(row.copy(sport = sport), replacing = row)
+                row.source.lowercase().endsWith("-noop") -> {
+                    runCatching { repository.relabelDetected(row, sport, deviceId) }   // records the answer
+                    loadWorkouts()
+                }
+                sport != row.sport -> saveAndReload(row.copy(sport = sport), row, answer = sport)
+                else -> runCatching { repository.recordWorkoutType(row, sport, deviceId) }
             }
+            _typeAnswers.value += 1
         }
     }
 
     /** The answer about an open suggestion: save it under the chosen type, or dismiss it. */
     fun answerSuggestion(s: WorkoutAutoDetect.Suggestion, answer: WorkoutTypeAnswer) {
-        val sport = answer.sport
-        // Saved under the ACTIVE strap id, which is what the Workouts union reads (#200/#814).
-        val row = sport?.let { WorkoutAutoDetect.buildRow(s, deviceId)?.copy(sport = it) }
         viewModelScope.launch {
-            runCatching {
-                if (row != null) repository.recordWorkoutType(row, sport, deviceId)
-                else if (sport == null) WorkoutAutoDetect.rejectSpan(
-                    appContext, repository, deviceId, s.startSec, s.endSec, s.suggestedClass, s.suggestedClassConfidence)
+            val sport = answer.sport
+            if (sport == null) {
+                runCatching {
+                    WorkoutAutoDetect.rejectSpan(appContext, repository, deviceId, s.startSec, s.endSec,
+                                                 s.suggestedClass, s.suggestedClassConfidence)
+                }
+            } else {
+                // Saved under the ACTIVE strap id, which is what the Workouts union reads (#200/#814).
+                WorkoutAutoDetect.buildRow(s, deviceId)?.let { saveAndReload(it.copy(sport = sport), null, answer = sport) }
             }
         }
-        if (row != null) saveManualWorkout(row)
     }
 
     /** True while [row] carries only the detector's guess. */
@@ -2517,15 +2534,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Delete one workout (manual delete, or durable dismiss for a detected bout), then reload. */
     fun deleteWorkout(row: WorkoutRow) {
-        viewModelScope.launch {
-            runCatching { repository.deleteWorkout(row) }
-            loadWorkouts()
-            // #1195 follow-up: a workout removed in NOOP is removed from Health Connect too, so a session
-            // we wrote (manual or live) doesn't linger there after the user deletes it here. Opt-in, keyed
-            // on the same "noop-workout-*" client id; a no-op for a workout we never wrote.
-            if (_hcWriteback.value) {
-                runCatching { HealthConnectWriter.deleteExercise(appContext, row.startTs) }
-            }
+        viewModelScope.launch { deleteAndReload(row) }
+    }
+
+    private suspend fun deleteAndReload(row: WorkoutRow) {
+        runCatching { repository.deleteWorkout(row) }
+        loadWorkouts()
+        // #1195 follow-up: a workout removed in NOOP is removed from Health Connect too, so a session
+        // we wrote (manual or live) doesn't linger there after the user deletes it here. Opt-in, keyed
+        // on the same "noop-workout-*" client id; a no-op for a workout we never wrote.
+        if (_hcWriteback.value) {
+            runCatching { HealthConnectWriter.deleteExercise(appContext, row.startTs) }
         }
     }
 

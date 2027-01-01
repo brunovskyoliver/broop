@@ -1328,6 +1328,10 @@ interface WhoopDao : DeviceRegistryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWorkoutTypeLabel(row: WorkoutTypeLabel)
 
+    /** Drop the answer stored for one start. Swift twin: `WhoopStore.deleteWorkoutTypeLabel(deviceId:startTs:)`. */
+    @Query("DELETE FROM workoutTypeLabel WHERE deviceId = :deviceId AND startTs = :startTs")
+    suspend fun deleteWorkoutTypeLabel(deviceId: String, startTs: Long)
+
     /** Answers about sessions starting in [from, to], oldest first. Swift twin: `WhoopStore.workoutTypeLabels(deviceId:from:to:)`. */
     @Query("SELECT * FROM workoutTypeLabel WHERE deviceId = :deviceId AND startTs >= :from AND startTs <= :to ORDER BY startTs")
     suspend fun workoutTypeLabels(deviceId: String, from: Long, to: Long): List<WorkoutTypeLabel>

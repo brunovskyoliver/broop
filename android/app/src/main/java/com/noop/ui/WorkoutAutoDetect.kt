@@ -238,13 +238,15 @@ object WorkoutAutoDetect {
 
     /**
      * Saved rows from the last [SUGGESTION_LIFETIME_DAYS] days whose type is still only the detector's
-     * guess, newest first. Twin of Swift `workoutsAwaitingType`.
+     * guess, newest first. Twin of Swift `Repository.awaitingType`.
      */
     suspend fun awaitingType(
         repo: WhoopRepository, deviceId: String, nowSec: Long = System.currentTimeMillis() / 1000L,
     ): List<WorkoutRow> {
         val from = nowSec - SUGGESTION_LIFETIME_DAYS * 86_400L
-        val rows = savedRows(repo, deviceId, from, nowSec).filter { it.startTs >= from && WhoopRepository.isTypeGuess(it) }
+        val rows = WorkoutEditing.filterDismissed(
+            savedRows(repo, deviceId, from, nowSec), repo.dismissedDetectedUnion(deviceId),
+        ).filter { it.startTs >= from && WhoopRepository.isTypeGuess(it) }
         if (rows.isEmpty()) return emptyList()
         val answered = repo.workoutTypeLabelsUnion(deviceId, from, nowSec).map { it.startTs }.toSet()
         return rows.filter { it.startTs !in answered }.sortedByDescending { it.startTs }
@@ -282,6 +284,7 @@ object WorkoutAutoDetect {
                 repo.deleteWorkout(r)
             }
         }
-        rejectSpan(context, repo, deviceId, startTs, endTs)
+        // Only a deleted row is "not a workout". One the wearer renamed stays, and so does its answer.
+        AutoWorkoutPrefs.dismissSpan(context, startTs, endTs)
     }
 }

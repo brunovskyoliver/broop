@@ -45,12 +45,12 @@ final class WorkoutTypeAnswerTests: XCTestCase {
 
     func testAnAutoSavedWorkoutAsksUntilItIsAnswered() async throws {
         let row = try await autoSaved()
-        var waiting = await repo.workoutsAwaitingType()
+        var waiting = try await repo.awaitingType(in: rows())
         XCTAssertEqual(waiting.map(\.startTs), [start])
 
         await repo.answerType(row, .strength)   // the guess was right: the row does not change
 
-        waiting = await repo.workoutsAwaitingType()
+        waiting = try await repo.awaitingType(in: rows())
         XCTAssertEqual(waiting, [])
         let asks = await repo.isAwaitingType(row)
         XCTAssertFalse(asks)
@@ -134,7 +134,7 @@ final class WorkoutTypeAnswerTests: XCTestCase {
                                notes: nil, steps: nil)
         await repo.saveManualWorkout(typed)
         await repo.saveManualWorkout(typed.withSport("Walking"), replacing: typed)
-        let waiting = await repo.workoutsAwaitingType()
+        let waiting = try await repo.awaitingType(in: rows())
         XCTAssertEqual(waiting, [])
         let guessed = try await autoSaved()
         await repo.saveManualWorkout(guessed.withSport("Workout"), replacing: guessed)
@@ -142,11 +142,63 @@ final class WorkoutTypeAnswerTests: XCTestCase {
         XCTAssertEqual(label, [])
     }
 
-    func testTheNotificationsNotAWorkoutKeepsTheSpan() async throws {
-        await repo.dismissDetectedSuggestion(startTs: start, endTs: start + 1_200)
+    func testTheNotificationsNotAWorkoutKeepsTheSpanAndTheGuess() async throws {
+        await repo.dismissDetectedSuggestion(startTs: start, endTs: start + 1_200, guess: "walk", confidence: 0.6)
         let label = try await labels()
         XCTAssertEqual(label.map(\.sport), [nil])
         XCTAssertEqual(label.map(\.endTs), [start + 1_200])
+        XCTAssertEqual(label.map(\.suggestedClass), ["walk"])
+    }
+
+    /// Moving the end of an unanswered workout confirms nothing: it stays a guess and keeps asking.
+    func testEditingOnlyTheTimesKeepsItAGuess() async throws {
+        let row = try await autoSaved()
+        let sheet = WorkoutRow(startTs: start, endTs: start + 2_000, sport: row.sport, source: "manual", durationS: 2_000,
+                               energyKcal: nil, avgHr: 118, maxHr: nil, strain: nil, distanceM: nil, zonesJSON: nil,
+                               notes: nil, steps: nil)
+        await repo.saveManualWorkout(WorkoutSource.preservingCaptured(sheet, from: row), replacing: row)
+        let waiting = try await repo.awaitingType(in: rows())
+        XCTAssertEqual(waiting.map(\.suggestedClass), ["strength"])
+        let label = try await labels()
+        XCTAssertEqual(label, [])
+    }
+
+    func testAnAnswerMovesWithItsWorkout() async throws {
+        let row = try await autoSaved()
+        await repo.answerType(row, .strength)
+        let moved = WorkoutRow(startTs: start + 300, endTs: start + 2_400, sport: row.sport, source: "manual",
+                               durationS: 2_100, energyKcal: nil, avgHr: 118, maxHr: nil, strain: nil, distanceM: nil,
+                               zonesJSON: nil, notes: nil, steps: nil)
+        await repo.saveManualWorkout(WorkoutSource.preservingCaptured(moved, from: row), replacing: row)
+        let label = try await labels()
+        XCTAssertEqual(label.map(\.startTs), [start + 300])
+        XCTAssertEqual(label.map(\.endTs), [start + 2_400])
+        XCTAssertEqual(label.map(\.sport), ["Strength Training"])
+        let waiting = try await repo.awaitingType(in: rows())
+        XCTAssertEqual(waiting, [], "it was answered, so it does not ask again")
+    }
+
+    func testDeleteOnAnOldNotificationLeavesARenamedWorkoutAndItsAnswer() async throws {
+        let row = try await autoSaved()
+        await repo.saveManualWorkout(WorkoutSource.preservingCaptured(row.withSport("Rowing"), from: row), replacing: row)
+        await repo.deleteAutoSavedWorkout(startTs: start, endTs: start + 2_700)
+        let after = try await rows()
+        XCTAssertEqual(after.map(\.sport), ["Rowing"])
+        let label = try await labels()
+        XCTAssertEqual(label.map(\.sport), ["Rowing"])
+    }
+
+    func testMergingGuessesIsStillAGuess() throws {
+        let a = try XCTUnwrap(WorkoutSource.buildRow(fromSuggestion: detected()))
+        let typed = WorkoutRow(startTs: start + 3_000, endTs: start + 4_000, sport: "Strength Training", source: "manual",
+                               durationS: 1_000, energyKcal: nil, avgHr: nil, maxHr: nil, strain: nil, distanceM: nil,
+                               zonesJSON: nil, notes: nil, steps: nil)
+        let b = WorkoutRow(startTs: typed.startTs, endTs: typed.endTs, sport: a.sport, source: "manual", durationS: 1_000,
+                           energyKcal: nil, avgHr: nil, maxHr: nil, strain: nil, distanceM: nil, zonesJSON: nil,
+                           notes: nil, steps: nil, suggestedClass: "strength", suggestedClassConfidence: 0.4)
+        XCTAssertEqual(WorkoutMerge.merge([a, b])?.suggestedClass, "strength")
+        XCTAssertNil(WorkoutMerge.merge([a, typed])?.suggestedClass, "the wearer typed one of them")
+        XCTAssertNil(WorkoutMerge.merge([a, b], sport: "Rowing")?.suggestedClass, "the wearer named the result")
     }
 
     /// Twin of the Kotlin `WorkoutTypeAnswerTest`.

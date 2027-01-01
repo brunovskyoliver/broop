@@ -1721,6 +1721,7 @@ class WhoopRepository(
             return
         }
         dao.upsertWorkouts(listOf(row))
+        if (replacing != null) recordTypeEdit(replacing, row)
     }
 
     /**
@@ -1741,26 +1742,38 @@ class WhoopRepository(
         dismissDetected(row)
     }
 
-    /** Record the wearer's answer about [row]: a stored sport name, or null for "not a workout". */
-    suspend fun recordWorkoutType(row: WorkoutRow, sport: String?, strapDeviceId: String) =
+    /**
+     * Record the wearer's answer about [row]: a stored sport name, or null for "not a workout". An answer
+     * already stored for that start keeps its strap id, so one session never has two.
+     */
+    suspend fun recordWorkoutType(row: WorkoutRow, sport: String?, strapDeviceId: String) {
+        val id = workoutTypeLabelsUnion(strapDeviceId, row.startTs, row.startTs).firstOrNull()?.deviceId ?: strapDeviceId
         recordWorkoutTypeLabel(
-            WorkoutTypeLabel(strapDeviceId, row.startTs, row.endTs, sport, row.suggestedClass,
+            WorkoutTypeLabel(id, row.startTs, row.endTs, sport, row.suggestedClass,
                              row.suggestedClassConfidence, System.currentTimeMillis() / 1000L),
         )
+    }
 
     /**
      * Changing the sport in the edit dialog is an answer too, when the type was the detector's or was
-     * answered before. A generic sport names no type, so it is not one. Twin of Swift `recordTypeEdit`.
+     * answered before. A generic sport alone names no type, so it is not one. An answer already given moves
+     * with the session's start and end. Looked up across every strap, because the dialog files its row under
+     * "my-whoop" whatever strap the original sits under. Twin of Swift `recordTypeEdit`.
      */
     private suspend fun recordTypeEdit(old: WorkoutRow, row: WorkoutRow) {
-        if (old.sport == row.sport || row.sport == "Workout" || row.sport == "Activity") return
-        val known = dao.workoutTypeLabels(row.deviceId, old.startTs, old.startTs).firstOrNull()
-        if (known == null && !isTypeGuess(old)) return
-        recordWorkoutType(
-            row.copy(suggestedClass = known?.suggestedClass ?: old.suggestedClass,
-                     suggestedClassConfidence = known?.suggestedClassConfidence ?: old.suggestedClassConfidence),
-            row.sport, row.deviceId,
-        )
+        val renamed = old.sport != row.sport
+        if (!renamed && old.startTs == row.startTs && old.endTs == row.endTs) return
+        val known = workoutTypeLabelsUnion(old.deviceId, old.startTs, old.startTs).firstOrNull()
+        if (known != null) {
+            recordWorkoutTypeLabel(
+                known.copy(startTs = row.startTs, endTs = row.endTs, sport = if (renamed) row.sport else known.sport,
+                           labelledAt = System.currentTimeMillis() / 1000L),
+            )
+            if (old.startTs != row.startTs) dao.deleteWorkoutTypeLabel(known.deviceId, old.startTs)
+        } else if (renamed && isTypeGuess(old) && row.sport != "Workout" && row.sport != "Activity") {
+            recordWorkoutType(old.copy(startTs = row.startTs, endTs = row.endTs), row.sport,
+                              old.deviceId.removeSuffix("-noop"))
+        }
     }
 
     /**
@@ -1787,11 +1800,12 @@ class WhoopRepository(
     suspend fun dismissDetectedSpan(startTs: Long, endTs: Long, strapDeviceId: String = "my-whoop") {
         if (endTs <= startTs) return
         val computedId = computedDeviceId(strapDeviceId)
-        recordWorkoutTypeLabel(
-            WorkoutTypeLabel(strapDeviceId, startTs, endTs, null, null, null, System.currentTimeMillis() / 1000L))
         dao.insertDismissed(listOf(DismissedWorkout(computedId, startTs, endTs)))
         val rows = detectedWorkoutsUnion(strapDeviceId, startTs - 86_400L, endTs + 86_400L)
             .filter { it.sport == "detected" && it.startTs < endTs && startTs < it.endTs }
+        recordWorkoutTypeLabel(
+            WorkoutTypeLabel(strapDeviceId, startTs, endTs, null, rows.firstOrNull()?.suggestedClass,
+                             rows.firstOrNull()?.suggestedClassConfidence, System.currentTimeMillis() / 1000L))
         for (row in rows) {
             dao.deleteWorkoutsBySport(row.deviceId, row.sport, row.startTs, row.startTs)
         }

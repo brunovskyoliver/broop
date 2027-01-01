@@ -68,6 +68,8 @@ struct BroopActivityListView: View {
 
     @State private var tab: Tab = .log
     @State private var allRows: [WorkoutRow] = []
+    /// Counts loads of `allRows`: an answer can change no row and still has to clear its question.
+    @State private var rowsRevision = 0
     @State private var loaded = false
     @State private var loadedWindowDays: Int? = WorkoutRules.firstPaintWindowDays
     @State private var range: Range = .all
@@ -113,7 +115,9 @@ struct BroopActivityListView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
 
                 actionButtons.padding(.top, 10)
-                BroopActivityDetectedCard(answerSaved: actions.answerType).padding(.top, 12)
+                BroopActivityDetectedCard(rows: allRows, revision: rowsRevision, answerSaved: actions.answerType,
+                                          onSuggestionAnswered: { await reload() })
+                    .padding(.top, 12)
                 if let postLogNote {
                     BroopActivityNotice(symbol: "chart.line.uptrend.xyaxis", text: postLogNote, tint: BroopPalette.effort)
                         .padding(.top, 12)
@@ -791,6 +795,7 @@ struct BroopActivityListView: View {
     private func load() async {
         let r = await repo.workoutRows(days: loadedWindowDays ?? 4000)
         allRows = r
+        rowsRevision += 1
         if !loaded {
             loaded = true
             if !seededRange { range = defaultRange(r); seededRange = true }
@@ -800,7 +805,10 @@ struct BroopActivityListView: View {
         dailyKcal = Dictionary(active.map { ($0.day, $0.value) }, uniquingKeysWith: max)
     }
 
-    private func reload() async { allRows = await repo.workoutRows(days: loadedWindowDays ?? 4000) }
+    private func reload() async {
+        allRows = await repo.workoutRows(days: loadedWindowDays ?? 4000)
+        rowsRevision += 1
+    }
 
     private func expandWindowIfNeeded(_ picked: Range) async {
         guard loadedWindowDays != nil else { return }
@@ -898,8 +906,12 @@ struct BroopWorkoutTypeQuestion: View {
 /// its own (`WorkoutAutoSave`), whose type is only a guess until it is answered. The header names the
 /// guess or says the workout is already saved; the line under it carries the times and heart rate.
 struct BroopActivityDetectedCard: View {
+    /// The list's own rows, and a count that moves whenever it loads them again.
+    let rows: [WorkoutRow]
+    let revision: Int
     /// Answering a saved workout goes through the list's own row action, which reloads the list.
     let answerSaved: (WorkoutRow, WorkoutTypeAnswer) -> Void
+    let onSuggestionAnswered: () async -> Void
 
     @EnvironmentObject private var repo: Repository
     @AppStorage(PuffinExperiment.autoDetectWorkoutsKey) private var enabled = true
@@ -927,8 +939,8 @@ struct BroopActivityDetectedCard: View {
         }
         .task(id: "\(repo.refreshSeq)-\(enabled)") {
             candidates = enabled ? await repo.autoDetectCandidates() : []
-            unanswered = enabled ? await repo.workoutsAwaitingType() : []
         }
+        .task(id: revision) { unanswered = await repo.awaitingType(in: rows) }
     }
 
     private func card(start: Int, end: Int, avgHr: Int?, guess: String?, title: String,
@@ -969,6 +981,7 @@ struct BroopActivityDetectedCard: View {
         candidates.removeAll { $0 == w }
         Task {
             await repo.answerType(w, answer)
+            await onSuggestionAnswered()
             await repo.refresh()
             saving = false
         }
